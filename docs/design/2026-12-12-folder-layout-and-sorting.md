@@ -140,7 +140,7 @@ Duplicate skipping, the "ask before downloading" queue, notifications, `index.ht
 ## Approaches considered
 
 1. **Free reading on the PC only (chosen by the student):** offline, free and the same for everyone the app is shared with. Its weak spot, files whose title says nothing, is covered by the section majority rule and the fix-by-hand menu.
-2. **An AI service (Claude) for unsure files:** sharper on odd files, but each student would need their own paid API key, and the file text leaves the PC. It was considered and dropped.
+2. **An online AI service for unsure files:** sharper on odd files, but each student would need their own paid API key, and the file text leaves the PC. It was considered and dropped.
 
 For the move: doing it automatically and silently was rejected, because the student should see 877 files moving coming. Leaving old files where they are was rejected, because the mess stays.
 
