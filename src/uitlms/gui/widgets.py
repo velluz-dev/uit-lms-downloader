@@ -126,6 +126,133 @@ def tone_colors(theme: Theme, tone: str):
 
 
 # --------------------------------------------------------------------- surfaces
+def _install_wheel(root):
+    """Route the mouse wheel to the scrolling widget under the pointer (Windows sends it to focus)."""
+    if getattr(root, "_wheel_installed", False):
+        return
+    root._wheel_installed = True
+
+    def on_wheel(e):
+        try:
+            w = root.winfo_containing(e.x_root, e.y_root)
+        except (KeyError, tk.TclError):
+            return
+        while w is not None:
+            target = getattr(w, "_wheel_target", None)
+            if target is not None:
+                target.scroll_by(-e.delta / 120 * 3)
+                return "break"
+            w = w.master
+    root.bind_all("<MouseWheel>", on_wheel, add="+")
+
+
+
+class ScrollFrame(tk.Frame):
+    """Vertical scrolling area for pages taller than the window. Put children in `.body`.
+
+    A slim scrollbar appears on the right only when the content doesn't fit.
+    """
+
+    def __init__(self, parent, theme: Theme, bg_key="bg", fill=False):
+        self.theme = theme
+        self._fill = fill               # stretch the body to the visible height when it fits
+        self._bg = theme.c[bg_key]
+        super().__init__(parent, bg=self._bg, highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0,
+                                yscrollincrement=theme.px(20))
+        self.bar = tk.Canvas(self, bg=self._bg, width=theme.px(10), highlightthickness=0, bd=0)
+        self.body = tk.Frame(self.canvas, bg=self._bg, highlightthickness=0, bd=0)
+        self._win = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self._bar_shown = False
+        self._grab = None
+        self._wheel_target = self
+        _install_wheel(self._root())
+        self.body.bind("<Configure>", lambda e: self._sync())
+        self.canvas.bind("<Configure>", self._on_canvas)
+        self.bar.bind("<Configure>", lambda e: self._draw_bar())
+        self.bar.bind("<Button-1>", self._bar_press)
+        self.bar.bind("<B1-Motion>", self._bar_drag)
+
+    # sizes
+    def _content_h(self):
+        return self.body.winfo_reqheight()
+
+    def _body_h(self):
+        return max(self._content_h(), self._view_h()) if self._fill else self._content_h()
+
+    def _view_h(self):
+        return max(1, self.canvas.winfo_height())
+
+    def _fits(self):
+        return self._content_h() <= self._view_h()
+
+    def _on_canvas(self, e):
+        self.canvas.itemconfigure(self._win, width=e.width)
+        self._sync()
+
+    def _sync(self):
+        h = self._body_h()
+        if self._fill and self.canvas.itemcget(self._win, "height") != str(h):
+            self.canvas.itemconfigure(self._win, height=h)
+        self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), h))
+        need = not self._fits()
+        if need != self._bar_shown:
+            self._bar_shown = need
+            if need:
+                self.bar.pack(side="right", fill="y", padx=(self.theme.px(4), 0),
+                              before=self.canvas)
+            else:
+                self.bar.pack_forget()
+        if not need:
+            self.canvas.yview_moveto(0)
+        self._draw_bar()
+
+    # scrolling
+    def yview_moveto(self, fraction: float):
+        self.canvas.yview_moveto(0 if self._fits() else fraction)
+        self._draw_bar()
+
+    def scroll_by(self, rows: float):
+        if self._fits() or not rows:
+            return
+        step = int(rows) or (1 if rows > 0 else -1)
+        self.canvas.yview_scroll(step, "units")
+        self._draw_bar()
+
+    # scrollbar
+    def _thumb(self):
+        top, bottom = self.canvas.yview()
+        H = max(1, self.bar.winfo_height())
+        return int(top * H), max(int(top * H) + self.theme.px(32), int(bottom * H)), H
+
+    def _draw_bar(self):
+        b = self.bar
+        b.delete("all")
+        if not self._bar_shown:
+            return
+        y1, y2, H = self._thumb()
+        y2 = min(y2, H)
+        tw = self.theme.px(6)
+        x = (b.winfo_width() - tw) // 2
+        draw_round(b, x, y1 + self.theme.px(2), x + tw, y2 - self.theme.px(2), tw // 2,
+                   self.theme.c["scroll"], self.theme.c["scroll"], self._bg)
+
+    def _bar_press(self, e):
+        y1, y2, H = self._thumb()
+        if y1 <= e.y <= y2:
+            self._grab = e.y - y1
+        else:
+            self._grab = (y2 - y1) // 2
+            self._bar_drag(e)
+
+    def _bar_drag(self, e):
+        if self._grab is None:
+            return
+        H = max(1, self.bar.winfo_height())
+        self.yview_moveto(max(0.0, (e.y - self._grab) / H))
+
+
 class Card(tk.Frame):
     """Rounded, bordered surface. Put children in `.body`."""
 

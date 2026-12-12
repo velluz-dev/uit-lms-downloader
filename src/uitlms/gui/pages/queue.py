@@ -90,7 +90,7 @@ class QueuePage(tk.Frame):
         ids = self.table.selected_ids() or [r["id"] for r in self.table.rows]
         for i in ids:
             self.data[i]["decision"] = decision
-            self.table.update_row(i, choice=CHOICE[decision])
+        self.table.update_rows(ids, choice=CHOICE[decision])
 
     def cycle(self, rid):
         self.table.selection.click(rid)

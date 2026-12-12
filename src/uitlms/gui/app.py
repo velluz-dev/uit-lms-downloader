@@ -40,6 +40,7 @@ class App:
         self.last_dash = None
         self.waiting: list = []          # rows from list_waiting; "decision" edited in place
         self.waiting_loaded = False
+        self._busy_jobs = 0              # worker jobs running; busy while any is
         self._owns_root = root is None
         self.win = root if root is not None else tk.Tk()
         self.win.title(APP_NAME)
@@ -48,7 +49,7 @@ class App:
         self.theme = Theme(resolve_mode(self.cfg.get("theme", "system")), self.scale, self.families)
         th = self.theme
         self.win.geometry(f"{th.px(1180)}x{th.px(820)}")
-        self.win.minsize(th.px(1000), th.px(700))
+        self.win.minsize(th.px(1000), th.px(620))
         self._set_icon()
         self.frame = None
         self.pages = {}
@@ -174,6 +175,7 @@ class App:
             self.log("Warning: no secure keychain available, logins can't be saved.")
         self.refresh_accounts()
         self.select_tab("home")
+        self.refresh_dashboard()
         self.reload_waiting()
         if any(has_login(s) for s in SITES):
             self.in_thread(self.load_courses)
@@ -269,7 +271,8 @@ class App:
                     self.progress = val
                     self.pages["home"].set_progress(*val)
                 elif kind == "busy":
-                    self.set_busy(val)
+                    self._busy_jobs = max(0, self._busy_jobs + (1 if val else -1))
+                    self.set_busy(self._busy_jobs > 0)
                 elif kind == "courses":
                     self.state["courses"] = val
                     self.pages["courses"].set_courses(val)

@@ -180,3 +180,129 @@ def test_login_dialog_validates_empty(app):
         assert dlg.btn_go.enabled
     finally:
         dlg.destroy()
+
+
+def _pump_until(app, cond, seconds=3.0):
+    import time
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        app.win.update()
+        time.sleep(0.02)
+    return cond()
+
+
+def test_start_loads_home_dashboard(app, monkeypatch):
+    calls = []
+
+    def fake_dash(root, sem):
+        calls.append(sem)
+        return {"week": {}, "recent": [], "deadlines": [], "last": None, "waiting": 3,
+                "semesters": {4}}
+    monkeypatch.setattr(appmod, "dashboard_data", fake_dash)
+    monkeypatch.setattr(app, "open_login", lambda site="lms": None)
+    app.start()
+    assert _pump_until(app, lambda: app.last_dash is not None)
+    assert calls == [None]
+    assert app.tabs._tabs["queue"][0].cget("text") == "Queue (3)"
+
+
+def test_busy_stays_on_while_any_job_runs(app):
+    app.q.put(("busy", True))      # a sync starts
+    app.q.put(("busy", True))      # course reload after logging in mid-sync
+    app.q.put(("busy", False))     # the course reload finishes
+    app.pump()
+    assert app.state["busy"] is True
+    assert app.pages["home"].btn_stop.enabled
+    assert not app.pages["home"].btn_sync.enabled
+    app.q.put(("busy", False))     # the sync finishes
+    app.pump()
+    assert app.state["busy"] is False
+    assert app.pages["home"].btn_sync.enabled
+
+
+def test_queue_choose_all_redraws_table_once(app, monkeypatch):
+    page = app.pages["queue"]
+    page.apply([_waiting(i) for i in range(50)])
+    app.win.update()
+    draws = []
+    monkeypatch.setattr(page.table, "redraw", lambda: draws.append(1))
+    page.choose("no")
+    assert len(draws) == 1
+    assert all(r["choice"][0] == "Skip" for r in page.table.rows)
+    assert all(d == "no" for _, _, d in page.choices())
+
+
+@pytest.mark.parametrize("dpi", [96.0, 192.0])
+def test_settings_scrolls_to_about_at_min_height(host, tmp_path, monkeypatch, dpi):
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg["root"] = str(tmp_path / "UIT-LMS")
+    cfg["theme"] = "light"
+    monkeypatch.setattr(appmod, "load_config", lambda: cfg)
+    monkeypatch.setattr(appmod, "save_config", lambda c: None)
+    monkeypatch.setattr(appmod, "has_login", lambda s: False)
+    monkeypatch.setattr(appmod, "load_login", lambda s: None)
+    monkeypatch.setattr(appmod, "load_password", lambda s: None)
+    monkeypatch.setattr(host, "winfo_fpixels", lambda v: dpi)
+    a = appmod.App(autostart=False, root=host)
+    try:
+        th = a.theme
+        assert host.minsize()[1] <= th.px(620)
+        a.select_tab("settings")
+        host.deiconify()
+        host.geometry(f"{th.px(1000)}x{th.px(620)}")
+        for _ in range(5):
+            host.update()
+        page = a.pages["settings"]
+        page.scroll.yview_moveto(1.0)
+        for _ in range(3):
+            host.update()
+        card = page.about_card
+        bottom = card.winfo_rooty() + card.winfo_height()
+        assert bottom <= page.winfo_rooty() + page.winfo_height()
+        assert card.winfo_rooty() >= page.winfo_rooty()
+    finally:
+        host.withdraw()
+        a.close()
+
+
+@pytest.mark.parametrize("dpi", [96.0, 192.0])
+def test_home_tables_keep_three_rows_at_min_height(host, tmp_path, monkeypatch, dpi):
+    import time
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg["root"] = str(tmp_path / "UIT-LMS")
+    cfg["theme"] = "light"
+    monkeypatch.setattr(appmod, "load_config", lambda: cfg)
+    monkeypatch.setattr(appmod, "save_config", lambda c: None)
+    monkeypatch.setattr(appmod, "has_login", lambda s: False)
+    monkeypatch.setattr(appmod, "load_login", lambda s: None)
+    monkeypatch.setattr(appmod, "load_password", lambda s: None)
+    monkeypatch.setattr(host, "winfo_fpixels", lambda v: dpi)
+    a = appmod.App(autostart=False, root=host)
+    try:
+        th = a.theme
+        a.apply_dashboard(_dash(int(time.time())))          # banner shown
+        a.select_tab("home")
+        home = a.pages["home"]
+        home.toggle_log()                                   # activity log open
+        host.deiconify()
+        host.geometry(f"{th.px(1000)}x{th.px(620)}")
+        for _ in range(5):
+            host.update()
+        for t in (home.recent, home.deadlines):
+            assert t.body.winfo_height() >= t.rh * 3
+        home.scroll.yview_moveto(1.0)
+        for _ in range(3):
+            host.update()
+        foot = home.log_link
+        assert foot.winfo_rooty() + foot.winfo_height() <= home.winfo_rooty() + home.winfo_height()
+
+        host.geometry(f"{th.px(1180)}x{th.px(820)}")       # roomy window: tables grow, no scroll
+        home.toggle_log()
+        for _ in range(5):
+            host.update()
+        if host.winfo_height() >= th.px(820):              # the screen may cap it at 200%
+            assert home.recent.body.winfo_height() > home.recent.rh * 3
+            assert home.scroll._fits()
+    finally:
+        host.withdraw()
+        a.close()

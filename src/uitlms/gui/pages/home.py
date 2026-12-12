@@ -7,7 +7,7 @@ import webbrowser
 from ...notifications import _plural, _short_course
 from ..dashboard import _upload_time, friendly_date, friendly_when
 from ..table import Column, DataTable
-from ..widgets import Banner, Button, Card, FitLabel, Link, ProgressBar
+from ..widgets import Banner, Button, Card, FitLabel, Link, ProgressBar, ScrollFrame
 
 METRICS = ["Lectures", "Tutorials", "Assignments", "Tests"]
 
@@ -18,9 +18,12 @@ class HomePage(tk.Frame):
         c = th.c
         super().__init__(parent, bg=c["bg"])
         gap = th.px(14)
+        self.scroll = ScrollFrame(self, th, fill=True)
+        self.scroll.pack(fill="both", expand=True)
+        page = self.scroll.body
 
         # ---- sync card
-        sync = Card(self, th, padding=(24, 20))
+        sync = Card(page, th, padding=(24, 20))
         sync.pack(fill="x")
         b = sync.body
         b.columnconfigure(2, weight=1)
@@ -47,12 +50,12 @@ class HomePage(tk.Frame):
 
         # ---- queue banner (shown only when files are waiting)
         self.banner_var = tk.StringVar()
-        self.banner = Banner(self, th, self.banner_var, "Review in Queue",
+        self.banner = Banner(page, th, self.banner_var, "Review in Queue",
                              lambda: app.select_tab("queue"))
         self._sync_card = sync
 
         # ---- metric cards
-        self.metrics = tk.Frame(self, bg=c["bg"])
+        self.metrics = tk.Frame(page, bg=c["bg"])
         self.metrics.pack(fill="x", pady=(gap, 0))
         self.metric_vars, self.metric_cards = {}, {}
         for i, cat in enumerate(METRICS):
@@ -70,20 +73,20 @@ class HomePage(tk.Frame):
             self.metric_vars[cat], self.metric_cards[cat] = v, card
 
         # ---- footer and activity log
-        foot = tk.Frame(self, bg=c["bg"])
+        foot = tk.Frame(page, bg=c["bg"])
         foot.pack(side="bottom", fill="x", pady=(th.px(12), 0))
         self.log_link = Link(foot, th, "Show activity log", self.toggle_log, bg_key="bg")
         self.log_link.pack(side="left")
         tk.Label(foot, text="Double-click a file to open it  ·  Double-click a deadline to open it "
                  "on the LMS", font=th.font("small"), bg=c["bg"], fg=c["muted"]).pack(side="right")
-        self.logcard = Card(self, th, padding=(16, 12))
+        self.logcard = Card(page, th, padding=(16, 12))
         self.logbox = tk.Text(self.logcard.body, height=7, wrap="word", relief="flat", bd=0,
                               highlightthickness=0, bg=c["card"], fg=c["muted"],
                               insertbackground=c["text"], font=th.font("mono"))
         self.logbox.pack(fill="both", expand=True)
 
         # ---- recent uploads and deadlines
-        lower = tk.Frame(self, bg=c["bg"])
+        lower = tk.Frame(page, bg=c["bg"])
         lower.pack(fill="both", expand=True, pady=(gap, 0))
         lower.columnconfigure(0, weight=1, uniform="l")
         lower.columnconfigure(1, weight=1, uniform="l")

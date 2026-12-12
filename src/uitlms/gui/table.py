@@ -8,6 +8,7 @@ from .theme import Theme
 from .widgets import (
     EmptyState,
     Tooltip,
+    _install_wheel,
     draw_pill,
     draw_round,
     ellipsize,
@@ -53,30 +54,10 @@ class SelectionModel:
         self.anchor = None
 
 
-def _install_wheel(root):
-    """Route the mouse wheel to the table under the pointer (Windows sends it to focus)."""
-    if getattr(root, "_wheel_installed", False):
-        return
-    root._wheel_installed = True
-
-    def on_wheel(e):
-        try:
-            w = root.winfo_containing(e.x_root, e.y_root)
-        except (KeyError, tk.TclError):
-            return
-        while w is not None:
-            target = getattr(w, "_wheel_target", None)
-            if target is not None:
-                target.scroll_by(-e.delta / 120 * 3)
-                return "break"
-            w = w.master
-    root.bind_all("<MouseWheel>", on_wheel, add="+")
-
-
 class DataTable(tk.Frame):
     def __init__(self, parent, theme: Theme, columns, selectmode="browse",
                  on_double: Optional[Callable] = None, on_cell_click: Optional[Callable] = None,
-                 empty=("doc", "No data", ""), bg_key="card"):
+                 empty=("doc", "No data", ""), bg_key="card", min_rows=3):
         self.theme = theme
         self._bg = theme.c[bg_key]
         super().__init__(parent, bg=self._bg)
@@ -89,13 +70,16 @@ class DataTable(tk.Frame):
         self._top = 0
         self._hover: Optional[int] = None
         self._trunc: dict = {}
+        self._fit_cache: dict = {}      # (text, font, width) -> shown text
+        self._measure_cache: dict = {}  # (font, text) -> px
         self._tip_job = None
         self._tip_cell = None
         self._drag = None
 
         self.header = tk.Canvas(self, bg=self._bg, height=self.hh, highlightthickness=0, bd=0)
         self.header.pack(fill="x")
-        self.body = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0, takefocus=1)
+        self.body = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0, takefocus=1,
+                              height=self.rh * min_rows)
         self.body.pack(fill="both", expand=True)
         self.body._wheel_target = self
         _install_wheel(self._root())
@@ -128,10 +112,14 @@ class DataTable(tk.Frame):
         self.redraw()
 
     def update_row(self, row_id, **values):
+        self.update_rows([row_id], **values)
+
+    def update_rows(self, row_ids, **values):
+        """Set the same values on many rows, then redraw once."""
+        wanted = set(row_ids)
         for r in self.rows:
-            if r["id"] == row_id:
+            if r["id"] in wanted:
                 r.update(values)
-                break
         self.redraw()
 
     def selected_ids(self) -> list:
@@ -230,26 +218,50 @@ class DataTable(tk.Frame):
         if W < 4 or H < 4:
             return
         widths = self._widths(self._avail())
-        first = self._top // self.rh
-        last = min(len(self.rows), (self._top + H) // self.rh + 1)
-        line = th.px(1)
-        for i in range(first, last):
-            row = self.rows[i]
-            y = i * self.rh - self._top
-            sel = i in self.selection.selected
-            bg = c["row_selected"] if sel else (c["row_hover"] if i == self._hover else self._bg)
-            if bg != self._bg:
-                b.create_rectangle(0, y, W - th.px(12), y + self.rh, fill=bg, width=0)
-            if sel:
-                b.create_rectangle(0, y + th.px(6), th.px(3), y + self.rh - th.px(6),
-                                   fill=c["accent"], width=0)
-            x = 0
-            for col, w in zip(self.columns, widths):
-                self._draw_cell(i, row, col, x, y, w, bg)
-                x += w
-            b.create_rectangle(0, y + self.rh - line, W - th.px(12), y + self.rh,
-                               fill=c["border"], width=0)
+        for i in self._visible(H):
+            self._draw_row(i, W, widths)
         self._draw_scrollbar(W, H)
+
+    def _visible(self, H):
+        first = self._top // self.rh
+        return range(first, min(len(self.rows), (self._top + H) // self.rh + 1))
+
+    def _paint_rows(self, indices):
+        """Redraw only these rows (hover changes), leaving the rest of the canvas alone."""
+        b = self.body
+        W, H = b.winfo_width(), b.winfo_height()
+        if W < 4 or H < 4:
+            return
+        widths = self._widths(self._avail())
+        shown = self._visible(H)
+        for i in indices:
+            if i is None or i not in shown:
+                continue
+            b.delete(f"r{i}")
+            for key in [k for k in self._trunc if k[0] == i]:
+                del self._trunc[key]
+            self._draw_row(i, W, widths)
+
+    def _draw_row(self, i, W, widths):
+        b, th, c = self.body, self.theme, self.theme.c
+        b.addtag_all("drawn")
+        row = self.rows[i]
+        y = i * self.rh - self._top
+        sel = i in self.selection.selected
+        bg = c["row_selected"] if sel else (c["row_hover"] if i == self._hover else self._bg)
+        b.create_rectangle(0, y, W - th.px(12), y + self.rh, fill=bg, width=0)
+        if sel:
+            b.create_rectangle(0, y + th.px(6), th.px(3), y + self.rh - th.px(6),
+                               fill=c["accent"], width=0)
+        x = 0
+        for col, w in zip(self.columns, widths):
+            self._draw_cell(i, row, col, x, y, w, bg)
+            x += w
+        line = th.px(1)
+        b.create_rectangle(0, y + self.rh - line, W - th.px(12), y + self.rh,
+                           fill=c["border"], width=0)
+        b.addtag_withtag(f"r{i}", "!drawn")
+        b.dtag("all", "drawn")
 
     def _text_color(self, row, col):
         c = self.theme.c
@@ -260,8 +272,22 @@ class DataTable(tk.Frame):
             return override
         return c["muted"] if col.kind in ("muted",) else c["text"]
 
+    def _measure(self, font, text):
+        k = (font, text)
+        v = self._measure_cache.get(k)
+        if v is None:
+            if len(self._measure_cache) > 20000:
+                self._measure_cache.clear()
+            v = self._measure_cache[k] = measure(self.body, font, text)
+        return v
+
     def _fit(self, i, key, text, font, width):
-        out = ellipsize(text, lambda s: measure(self.body, font, s), width)
+        k = (text, font, width)
+        out = self._fit_cache.get(k)
+        if out is None:
+            if len(self._fit_cache) > 5000:
+                self._fit_cache.clear()
+            out = self._fit_cache[k] = ellipsize(text, lambda s: self._measure(font, s), width)
         if out != text:
             self._trunc[(i, key)] = text
         return out
@@ -308,7 +334,7 @@ class DataTable(tk.Frame):
                 tag = format_tag(name)
                 if tag:
                     tf = th.font("caps")
-                    tw = measure(b, tf, tag) + th.px(10)
+                    tw = self._measure(tf, tag) + th.px(10)
                     th_ = th.px(18)
                     draw_round(b, left, cy - th_ // 2, left + tw, cy + th_ // 2, th.px(4),
                                c["neutral_bg"], c["neutral_border"], bg, bw=th.px(1))
@@ -318,7 +344,7 @@ class DataTable(tk.Frame):
             text = self._fit(i, col.key, name, font, max(0, room))
             b.create_text(left, cy, text=text, anchor="w", font=font, fill=fg)
             if pill_text:
-                tx = left + measure(b, font, text) + th.px(8)
+                tx = left + self._measure(font, text) + th.px(8)
                 draw_pill(b, th, tx, cy, pill_text, tone or "neutral", outer=bg)
 
     def _draw_check(self, cx, cy, on, bg, muted):
@@ -383,8 +409,8 @@ class DataTable(tk.Frame):
     def _on_motion(self, e):
         i = self._index_at(e.y)
         if i != self._hover:
-            self._hover = i
-            self.redraw()
+            old, self._hover = self._hover, i
+            self._paint_rows((old, i))
         cell = (i, self._column_at(e.x))
         if cell != self._tip_cell:
             self._tip_cell = cell
@@ -398,13 +424,13 @@ class DataTable(tk.Frame):
                     self.winfo_pointerx(), self.winfo_pointery(), text))
 
     def _on_leave(self, _e):
-        self._hover = None
+        old, self._hover = self._hover, None
         self._tip_cell = None
         if self._tip_job:
             self.after_cancel(self._tip_job)
             self._tip_job = None
         self.tooltip.hide()
-        self.redraw()
+        self._paint_rows((old,))
 
     def _move(self, d):
         if not self.rows:

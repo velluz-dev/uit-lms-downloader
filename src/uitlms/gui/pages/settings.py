@@ -5,7 +5,7 @@ from pathlib import Path
 from tkinter import filedialog
 
 from ...constants import APP_NAME, APP_VERSION, PUBLISHER, PUBLISHER_ROLE, SITES
-from ..widgets import Button, Card, Checkbox, Dropdown, FitLabel, TextInput
+from ..widgets import Button, Card, Checkbox, Dropdown, FitLabel, ScrollFrame, TextInput
 
 THEMES = {"system": "Same as Windows", "light": "Light", "dark": "Dark"}
 
@@ -15,18 +15,24 @@ class SettingsPage(tk.Frame):
         self.app, th = app, app.theme
         c, cfg = th.c, app.cfg
         super().__init__(parent, bg=c["bg"])
-        self.columnconfigure(0, weight=1, uniform="s")
-        self.columnconfigure(1, weight=1, uniform="s")
+        self.scroll = ScrollFrame(self, th)
+        self.scroll.pack(fill="both", expand=True)
+        grid = self.scroll.body
+        grid.columnconfigure(0, weight=1, uniform="s")
+        grid.columnconfigure(1, weight=1, uniform="s")
         gap = th.px(14)
 
         def section(r, col, title, colspan=1):
-            card = Card(self, th, padding=(22, 18))
+            card = Card(grid, th, padding=(22, 18))
             card.grid(row=r, column=col, columnspan=colspan, sticky="nsew",
                       padx=(0 if col == 0 else gap // 2, 0 if col + colspan == 2 else gap // 2),
                       pady=(0, gap))
             tk.Label(card.body, text=title, font=th.font("h2"), bg=c["card"], fg=c["text"]).pack(
                 anchor="w", pady=(0, th.px(12)))
+            self.cards.append(card)
             return card.body
+
+        self.cards = []
 
         def row(parent, pady=0):
             f = tk.Frame(parent, bg=c["card"])
@@ -81,16 +87,16 @@ class SettingsPage(tk.Frame):
         ask = section(2, 0, "Ask before downloading")
         self.zip_var = tk.StringVar(value=f'{cfg.get("ask_zip_mb", 30):g}')
         self.big_var = tk.StringVar(value=f'{cfg.get("max_file_mb", 300):g}')
-        grid = row(ask)
+        limits = row(ask)
         for i, (label, var) in enumerate((("Zip / rar files bigger than", self.zip_var),
                                           ("Any file bigger than", self.big_var))):
-            tk.Label(grid, text=label, font=th.font("body"), bg=c["card"], fg=c["text"]).grid(
+            tk.Label(limits, text=label, font=th.font("body"), bg=c["card"], fg=c["text"]).grid(
                 row=i, column=0, sticky="w", pady=(0 if i == 0 else th.px(8), 0))
-            ti = TextInput(grid, th, var, width_chars=6)
+            ti = TextInput(limits, th, var, width_chars=6)
             ti.grid(row=i, column=1, padx=(th.px(12), th.px(8)), pady=(0 if i == 0 else th.px(8), 0))
             ti.entry.bind("<FocusOut>", lambda e: self._save(), add="+")
             ti.entry.bind("<Return>", lambda e: self._save(), add="+")
-            tk.Label(grid, text="MB", font=th.font("body"), bg=c["card"], fg=c["muted"]).grid(
+            tk.Label(limits, text="MB", font=th.font("body"), bg=c["card"], fg=c["muted"]).grid(
                 row=i, column=2, sticky="w", pady=(0 if i == 0 else th.px(8), 0))
         tk.Label(ask, text="Program files (.exe, .msi, .bat…) and reference books always ask.",
                  font=th.font("small"), bg=c["card"], fg=c["muted"]).pack(anchor="w",
@@ -107,6 +113,7 @@ class SettingsPage(tk.Frame):
 
         # ---- about
         about = section(3, 0, "About", colspan=2)
+        self.about_card = self.cards[-1]
         tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}",
                  font=th.font("body"), bg=c["card"], fg=c["text"]).pack(anchor="w")
         tk.Label(about, text="Runs only on this PC. Talks only to lms.uit.edu.mm and "

@@ -69,3 +69,48 @@ def test_columns_shrink_to_fit_narrow_width(table):
     widths = table._widths(200)
     assert sum(widths) <= 200
     assert all(w > 0 for w in widths)
+
+
+@pytest.fixture
+def shown(table):
+    """The table in a visible window, so it has a real size and draws its rows."""
+    top = table.winfo_toplevel()
+    top.deiconify()
+    top.geometry("600x400")
+    for _ in range(5):
+        top.update()
+    assert table.body.find_withtag("r0")
+    yield table
+    top.withdraw()
+
+
+def test_hover_repaints_rows_without_full_redraw(shown, monkeypatch):
+    table = shown
+    from types import SimpleNamespace
+    draws = []
+    monkeypatch.setattr(table, "redraw", lambda: draws.append(1))
+    table._on_motion(SimpleNamespace(x=20, y=table.rh * 2 + 5))
+    table._on_motion(SimpleNamespace(x=20, y=table.rh * 3 + 5))
+    assert draws == []
+    hover = table.theme.c["row_hover"]
+    fills = {table.body.itemcget(i, "fill") for i in table.body.find_withtag("r3")
+             if table.body.type(i) == "rectangle"}
+    assert hover in fills
+    old = {table.body.itemcget(i, "fill") for i in table.body.find_withtag("r2")
+           if table.body.type(i) == "rectangle"}
+    assert hover not in old
+
+
+def test_redraw_reuses_text_measurements(shown, monkeypatch):
+    import uitlms.gui.table as tmod
+    table = shown
+    long = "အခန်း ၁ - မိတ်ဆက် " * 20
+    table.set_rows([{"id": i, "choice": ("Skip", "warning"), "file": (f"{long}{i}.pdf", None, None),
+                     "size": "1 MB"} for i in range(5)])
+    table.update()
+    calls = []
+    real = tmod.measure
+    monkeypatch.setattr(tmod, "measure", lambda w, f, s: calls.append(s) or real(w, f, s))
+    table.redraw()
+    assert table.body.find_withtag("r4")
+    assert calls == []
