@@ -43,7 +43,7 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
   - **Upcoming deadlines**: assignments and quizzes, with red meaning due within 3 days. Double-click one to open it on the LMS.
   - **Semester ▾** (top right) shows a single semester.
   - **Show activity log** displays the details.
-- **Courses:** tick the **semesters** you want. The semester is the first digit of the course code: CST-**1**401 = Semester 1, CS-**1**024 = Semester 1, CST-**4**105 = Semester 4. Other codes (e.g. E-1101) count as **Other**. Unticked semesters are greyed out and skipped. Click a course's ☑ box to include or exclude just that course.
+- **Courses:** tick the **semesters** you want. The semester is the first digit of the course code: CST-**1**401 = Semester 1, CS-**1**024 = Semester 1, CST-**4**105 = Semester 4. Other codes (e.g. E-1101) count as **Other**. Unticked semesters are greyed out and skipped. When a new semester shows up on the LMS (say Semester 5), it is ticked and synced automatically. Click a course's ☑ box to include or exclude just that course.
 - **Queue:** big zips, .exe files and reference books waiting for your OK, with where each came from. Select rows, click **Download** or **Skip**, then **Save & download**.
 - **Settings:**
   - Accounts
