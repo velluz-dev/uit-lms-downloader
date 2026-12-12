@@ -19,6 +19,14 @@ flowchart TD
     gui_app --> sync
     gui_app --> pending
     gui_app --> scheduler
+    gui_app --> reorganize
+    reorganize --> classify
+    reorganize --> db
+    sync --> classify
+    classify --> reader
+    classify --> layout
+    sync --> layout
+    layout --> naming
     sync --> moodle
     sync --> index_page
     sync --> notifications
@@ -39,7 +47,8 @@ flowchart TD
 |---|---|---|
 | Entry | `main.py`, `cli.py`, `__main__.py` | Parse `--sync` / `--auto`, otherwise open the window |
 | Interface | `gui/app.py`, `gui/pages/`, `gui/login.py`, `gui/table.py`, `gui/widgets.py`, `gui/theme.py`, `gui/dashboard.py` | Tkinter window: `App` (state, threads, actions), one class per tab, hand-drawn components and data table, design tokens and DPI scaling, dashboard queries |
-| Application | `sync.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, approval queue, daily task, toasts, `index.html` |
+| Application | `sync.py`, `reorganize.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, one-time move of old downloads into the new folders, approval queue, daily task, toasts, `index.html` |
+| Sorting | `classify.py`, `reader.py`, `layout.py` | Pick a file's type offline (content, short names, keywords, section, majority); read the first pages of PDF / PowerPoint / Word; build `Semester N/Course/Type/Topic/file` paths under the Windows length limit |
 | Integration | `moodle.py`, `credentials.py` | HTTPS calls to Moodle; tokens in the OS keychain; DPAPI-encrypted password |
 | Storage | `db.py`, `config.py` | SQLite state per download folder; settings in `%APPDATA%\uitlms\config.json` |
 | Foundation | `constants.py`, `paths.py`, `naming.py` | Names, sites, file types; bundled asset paths; folder naming and categories |
@@ -58,10 +67,17 @@ daily `--auto` task started it:
    excluded by semester or by hand, then read each course's contents, assignments and
    quizzes (`core_course_get_contents`, `mod_assign_get_assignments`,
    `mod_quiz_get_quizzes_by_courses`).
-4. **Decide each file.** `naming.categorize()` picks Lectures / Tutorials / Assignments /
-   Tests / Reference Books / Others; `course_folder()` and `week_folder()` build the path.
-   Programs, big archives and reference books go to the approval queue (`asks` table)
-   instead of being downloaded.
+4. **Decide each file.** Programs, big archives and reference books go to the approval
+   queue (`asks` table) instead of being downloaded. Everything else gets a folder:
+   `naming.course_dir()` gives `Semester N/CODE Name`, and after download
+   `classify.classify()` reads the first pages (`reader.read_doc()`) and picks Lectures /
+   Tutorials / Assignments / Tests / Reference Books / Others. Unsure files follow the
+   majority of their section (`apply_majority()`), a type the user picked with right-click
+   always wins, and `layout.target_rel()` builds the path. The choice is stored in the
+   `sorting` table. Downloads from older versions (setting `layout` = 1) keep the old
+   `Course/Type/Week` path until the user runs **Reorganize**, which `reorganize.py` does in
+   two steps: `plan_moves()` (read-only) and `apply_moves()` (move, update the database file
+   by file, log to `reorganize-log.txt`).
 5. **Download.** Each file is written to `.uitlms/tmp/*.part`, hashed, then moved into
    place. A file whose hash already exists is recorded as a duplicate and not saved
    twice. One failed file never stops the sync.
@@ -77,8 +93,9 @@ the Tk main loop through a `queue.Queue`.
 |---|---|
 | Windows Credential Manager (`uitlms-downloader`) | Moodle token per site |
 | `%LOCALAPPDATA%\uitlms\password-<site>.dpapi` | Optional remembered password, DPAPI-encrypted for this Windows user |
-| `%APPDATA%\uitlms\config.json` | Settings: folder, semesters, size limits, categories |
-| `<download folder>\.uitlms\state.db` | Tables `files`, `local_hashes`, `assignments`, `tests`, `links`, `asks`, `runs` |
+| `%APPDATA%\uitlms\config.json` | Settings: folder, semesters, size limits, categories, folder layout version |
+| `<download folder>\.uitlms\state.db` | Tables `files`, `local_hashes`, `assignments`, `tests`, `links`, `asks`, `runs`, `courses` (LMS names per course), `sorting` (each file's type, why, and whether the app was sure) |
+| `<download folder>\.uitlms\reorganize-log.txt` | Every file the one-time reorganize moved |
 | `<download folder>\index.html` | Generated overview page |
 
 ## Security choices

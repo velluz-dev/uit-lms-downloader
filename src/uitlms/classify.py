@@ -8,7 +8,8 @@ Order, first match wins:
  5. a section named after one type ("02 Tutorials")
  6. answer / solution files                         -> Tutorials (unsure)
  7. a weak word ("note", "unit", "week") in a name  -> unsure
- 8. slide decks -> Lectures, anything else -> Others (unsure)
+ 8. slide decks, and PDFs in a topic section ("07 Relations") -> Lectures,
+    anything else -> Others (unsure)
 Unsure files later follow the majority of their section (apply_majority).
 """
 
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .constants import CATEGORY_ORDER
-from .layout import section_type
+from .layout import section_dir, section_type
 
 WEAK = {"note", "notes", "unit", "topic", "week", "chapter", "ch"}
 
@@ -28,7 +29,7 @@ FULL = {
     "Tests": ["midterm", "mid-term", "quiz", "exam", "examination", "test", "past paper"],
     "Tutorials": ["tutorial", "tute", "tuto", "tut", "lab", "exercise", "practical", "practice",
                   "worksheet", "problem set"],
-    "Lectures": ["lecture", "lec", "slide", "chapter"],
+    "Lectures": ["lecture", "lect", "lec", "slide", "chapter"],
 }
 # Short codes, only in file names and only with a number: T1, A2, Q1, L5, HW2, Ex 4, Ch3.
 SHORT = {
@@ -131,7 +132,8 @@ def classify(cfg, filename, module, week, doc, is_assign=False) -> Decision:
     weak = weak or _match(cfg, week)[0]
     if weak:
         return Decision(weak, "name", False)
-    if Path(filename).suffix.lower() in SLIDE_EXTS:
+    ext = Path(filename).suffix.lower()
+    if ext in SLIDE_EXTS or (ext == ".pdf" and section_dir(week)):
         return Decision("Lectures", "fallback", False)
     return Decision("Others", "fallback", False)
 

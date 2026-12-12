@@ -21,7 +21,8 @@ def doc(text, pages=1):
     ("Tutorial_3.pdf", "Tutorials"), ("A1.pdf", "Assignments"), ("HW2.pdf", "Assignments"),
     ("CST-3304 Assign II.pdf", "Assignments"), ("Q1.pdf", "Tests"), ("Midterm 2025.pdf", "Tests"),
     ("Final Exam.pdf", "Tests"), ("L5.pdf", "Lectures"), ("Lec5.pptx", "Lectures"),
-    ("Ch3.pdf", "Lectures"), ("4104-AI-Lecture1.pdf", "Lectures"),
+    ("Ch3.pdf", "Lectures"), ("4104-AI-Lecture1.pdf", "Lectures"), ("Lect 4-3.pdf", "Lectures"),
+    ("Lect 4.1.pdf", "Lectures"),
     ("AI.pdf", None), ("Java.pdf", None), ("Calculus.pdf", None), ("color.pl", None),
     ("Data1.csv", None), ("BT1 notes.pdf", None),
 ])
@@ -92,6 +93,18 @@ def test_unsure_slides_fall_back_to_lectures():
     assert d == Decision("Lectures", "fallback", False)
     assert classify(CFG, "data.csv", "data", "07 Relations", NONE) == Decision("Others", "fallback", False)
 
+
+
+def test_unsure_pdf_in_topic_section_falls_back_to_lectures():
+    # Real: "07 Relations/9.1.pdf", "05 Determinants/Determinants.pdf"
+    assert classify(CFG, "9.1.pdf", "9.1", "07 Relations", NONE) == Decision("Lectures", "fallback", False)
+    assert classify(CFG, "Determinants.pdf", "Determinants", "05 Determinants", NONE) ==         Decision("Lectures", "fallback", False)
+
+
+def test_unsure_pdf_without_topic_stays_others():
+    assert classify(CFG, "x.pdf", "x", "General", NONE) == Decision("Others", "fallback", False)
+    assert classify(CFG, "x.pdf", "x", "", NONE) == Decision("Others", "fallback", False)
+    assert classify(CFG, "Login.jsp", "Login", "01 SW Materials", NONE) == Decision("Others", "fallback", False)
 
 def test_majority():
     tut = Decision("Tutorials", "short", True)

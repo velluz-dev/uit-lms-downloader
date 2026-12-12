@@ -6,14 +6,16 @@ A small desktop app that runs only on your laptop. It downloads your **lectures,
 
 ```
 UIT-LMS/
-├── CST-4105 Java Programming/
-│   ├── Lectures/Week 01/java_intro.pdf
-│   ├── Tutorials/Week 01/tut1.pdf
-│   ├── Assignments/Week 02/Assignment 1 - Blood donation UI/assignment1.pdf
-│   ├── Tests/Week 05/midterm_2025.pdf
-│   ├── Reference Books/Week 01/deitel_java.pdf   ← only after you say yes
-│   └── Others/00 General/outline.pdf
-├── LMS Archive/            ← old semesters, same layout
+├── Semester 4/
+│   ├── CST-4104 Artificial Intelligence/
+│   │   ├── Lectures/Chapter 3 Search/Lecture 3.pdf
+│   │   ├── Tutorials/Tutorial 2.pdf
+│   │   ├── Assignments/Assignment 1 - Search agents/assignment1.pdf
+│   │   ├── Tests/Midterm 2026.pdf
+│   │   └── Reference Books/AIMA 4th edition.pdf   ← only after you say yes
+│   └── CST-4105 Enterprise Applications Development using Java/
+├── Semester 3/             ← old semesters (from LMS Archive) sit next to the new ones
+├── Other courses/          ← codes without a semester digit, e.g. E-1101
 └── index.html              ← upload times, assignment due dates, quiz times, reference-book sources
 ```
 
@@ -109,18 +111,55 @@ If nothing appears, check *Windows Settings → System → Notifications* and ma
 - The **Tests & quizzes** table shows Moodle quiz open and close times and the time limit.
 - The **Reference books & links** table lists every web link teachers posted (reference books first), with the course and week it came from.
 
+## Where files go
+
+Every file is saved as **`Semester N\Course\Type\Topic\file`**:
+
+- **Semester** comes from the course code (CST-**4**104 → Semester 4). Courses from
+  lms.uit.edu.mm and the LMS Archive share the same semester folders.
+- **Course** is the short code and name, e.g. `CST-4104 Artificial Intelligence`, even when the
+  LMS name is longer or has tags like `2026S2D` or `SEM-II`.
+- **Type** is one of Lectures, Tutorials, Assignments, Tests, Reference Books, Others.
+- **Topic** is the LMS section name ("07 Relations"). It is left out when the section name
+  only repeats the type, like "02 Tutorials" or "Lecture Slides".
+
 ## How files are sorted into Lectures / Assignments / Tutorials / Tests
 
-Files are sorted by keywords, checked against the file name first, then the activity name, then the week name:
+The app reads the **first pages** of each PDF, PowerPoint and Word file on your laptop
+(nothing is sent anywhere) and decides in this order:
 
-- **Assignments**: anything from an LMS assignment, plus names with *assignment, homework, hw, project*
+1. Files attached to an LMS assignment → **Assignments**
+2. What the file says: a title line like *Tutorial 2* or *Midterm Examination*, or a long book
+   with an ISBN → **Reference Books**
+3. Short file names: *T1, Lab3, HW2, A1, Q1, L5, Lec5, Lect 4-3, Ch3*
+4. A type word in the file name, then the LMS activity name (keywords below)
+5. A section named after one type, like "02 Tutorials"
+6. Answer and solution files → **Tutorials**
+7. Slide decks, and PDFs inside a topic section → **Lectures**
+8. Anything else → **Others**
+
+When the app isn't sure about a file, it gives it the type most files in the same section
+have. Keywords for step 4:
+
+- **Assignments**: *assignment, homework, hw, project*
 - **Tests**: *test, quiz, exam, midterm, mock, past paper, question paper*
 - **Tutorials**: *tutorial, tuto, tut, lab, exercise, practical, worksheet, practice*
 - **Reference Books**: *reference, textbook, book, ebook* (always asks first)
-- **Lectures**: *lecture, lec, chapter, ch, slide, notes, lesson, unit*, and anything inside a "Week/Topic" section
-- **Others**: everything else
+- **Lectures**: *lecture, lec, chapter, ch, slide, notes, lesson, unit*
 
 To change the keywords, edit `categories` in `%APPDATA%\uitlms\config.json`.
+
+## Fixing a wrong type
+
+On **Home**, right-click a file in **Recent uploads** and pick the right type. The file moves to
+that folder at once, and the app remembers your choice, so later syncs never move it back.
+
+## Moving files saved by an older version
+
+If you used the app before this update, a blue bar on **Home** offers to move your existing files into the
+new folders. Click **Reorganize** (or **Not now**). It moves files only inside your download
+folder, never deletes anything, and writes every move to `UIT-LMS\.uitlms\reorganize-log.txt`.
+You can stop it any time and click **Reorganize** again later to finish.
 
 ## Files the app creates
 
@@ -128,6 +167,7 @@ To change the keywords, edit `categories` in `%APPDATA%\uitlms\config.json`.
 - `%APPDATA%\uitlms\auto-sync.log`: what the daily task did
 - `UIT-LMS\.uitlms\state.db`: hidden database of what's been downloaded (deleting it makes the next sync re-check everything)
 - `UIT-LMS\.uitlms\sync-log.txt`: history of every sync
+- `UIT-LMS\.uitlms\reorganize-log.txt`: every file moved to the new folders
 
 ## Command line (optional)
 
