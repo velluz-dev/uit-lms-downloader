@@ -19,8 +19,9 @@ The student browses by type: "I need Tutorial 3". The folder should make that on
 1. Layout: `Semester N \ <CODE> <Course name> \ <Type> \ [topic] \ file`.
 2. Each course has exactly one folder, with a short, clean name that doesn't change between syncs.
 3. Sort files by what's inside them (title page, first slides), with the name-based rules as a fallback.
-4. Optionally ask Claude about files the app can't sort by itself. This is off by default and uses the student's own API key.
-5. Move the files already downloaded (948 known files, 877 on disk) into the new layout once. Nothing is downloaded again and nothing is lost.
+4. Everything runs on the student's PC, free, with no account or key. The same app works for every student it's shared with.
+5. When the app still gets a type wrong, the student can fix it in two clicks, and the fix is remembered.
+6. Move the files already downloaded (948 known files, 877 on disk) into the new layout once. Nothing is downloaded again and nothing is lost.
 
 ## Non-goals
 
@@ -28,11 +29,12 @@ The student browses by type: "I need Tutorial 3". The folder should make that on
 - Reading zips, videos, Packet Tracer files (.pka/.pkt) or images. They keep name-based sorting.
 - Text recognition (OCR) for scanned PDFs.
 - Sorting by week as the main structure. The layout is by type, as the student chose.
+- AI services. The student chose the free, offline version, so it works for everyone they share the app with.
 
 ## Anti-goals (a failure even if it "works")
 
 - Losing, overwriting or duplicating a file during the move. Deleting anything the app didn't download.
-- Sending a whole course file to an online service. When Claude is used, it gets only the extracted text of the first pages, plus the file name, course and section.
+- Sending any file or its text anywhere. Sorting is entirely offline.
 - Needing an API key, or the internet beyond the LMS, for the app to work.
 - A sync becoming noticeably slower. Reading a file's first pages must stay far below the download time.
 - Moving files every sync because a name keeps changing.
@@ -89,34 +91,37 @@ Order for each downloaded file:
 2. **Decide from the content** (new module `classify.py`):
    - Look for type words, the same keyword lists the app already uses, in the **title area**: the first few lines or the first slide's title. A match there is a strong signal.
    - Book signals ("ISBN", a table of contents, more than ~150 pages) mean Reference Books.
-3. **Otherwise use the existing name rules:** file name, then Moodle title, then section name. But a section name that is a type word (`02 Tutorials`) now outranks a weak word in the Moodle title. Weak words are Lectures' generic ones: "note", "unit", "topic", "week", "chapter", "ch".
-4. **Unsure** means no strong signal from the content or the file name, and the type would come only from a weak word or the "Others" fallback. If Claude is turned on, ask Claude; otherwise keep the name-rules answer.
+3. **Short-form file names** (new rules, checked before the existing name rules):
+   - `T1`, `Tut2`, `Tute 3`, `Lab3`, `Ex 4`, `Exercise`, `Practical`, `Worksheet` mean Tutorials.
+   - `A1`, `Assign`, `Asg`, `HW2` mean Assignments.
+   - `Q1`, `Quiz`, `Mid`, `Midterm`, `Final`, `Test`, `Past paper` mean Tests.
+   - `L1`, `Lec5`, `Lecture`, `Chapter 3`, `Ch3`, `Slides` mean Lectures.
+   - Words are matched as whole tokens, so `AI.pdf` doesn't match "A1".
+4. **Existing name rules:** file name, then Moodle title, then section name. But a section name that is a type word (`02 Tutorials`) now outranks a weak word in the Moodle title. Weak words are Lectures' generic ones: "note", "unit", "topic", "week", "chapter", "ch".
+5. **Answer and solution files** (`Answer`, `Ans`, `Solution`, `Key`) take the type of the question file they belong to, e.g. "Tutorial I Answer" goes to Tutorials. With no match, they go to Tutorials.
+6. **Section majority:** a file that is still unsure takes the type that most of the sure files in the same Moodle section have. Teachers usually put one kind of material in a section, so an unclear `AI.pdf` next to `Tutorial_1.pdf`…`Tutorial_3.pdf` becomes a tutorial.
+7. **Last resort:** unsure slide decks (.pptx/.ppt) go to Lectures. Anything else goes to the old name-rules answer, or Others.
 
-Each decision is stored with the file: the type, where it came from (`content`, `name` or `claude`) and the file's content hash. A file is never re-read or re-asked unless its content changes. When a teacher uploads a new version, it is sorted again.
+"Unsure" means no strong signal from the content (step 2), the short forms (step 3) or the file name, so the type would come only from a weak word or the "Others" fallback.
+
+Each decision is stored with the file: the type, where it came from (`content`, `name`, `section`, `fallback` or `you`) and the file's content hash. A file is never re-read unless its content changes. When a teacher uploads a new version, it is sorted again, unless the student fixed the type by hand.
+
+## Fixing a wrong type by hand
+
+- In Home's **Recent uploads** table, right-clicking a file opens **Move to ▸ Lectures / Tutorials / Assignments / Tests / Reference Books / Others**.
+- The file moves immediately, and the choice is stored as `you`. It always wins over automatic sorting, including after a teacher re-uploads.
+- `index.html` keeps working because it reads paths from the database.
 
 Files attached to a Moodle assignment stay in Assignments whatever their text says, because Moodle already says what they are.
 
 The "ask before downloading" check for reference books still runs before download on name rules alone, since content can't be read before a file is downloaded. If reading the content later moves a file to Reference Books, it simply goes there.
-
-## Asking Claude (optional)
-
-- **Setting:** a new Settings card "Smart sorting", with a checkbox "Ask Claude about files the app can't sort" (off), a field for the Anthropic API key, and a "Test" button.
-  - The key is stored in Windows Credential Manager, the same place as LMS passwords, never in `config.json`.
-  - A line explains what is sent and that it costs a little on the student's own Anthropic account.
-- **What is sent:** file name, course name, section name, Moodle title, and up to ~6,000 characters of the extracted text. Never the file itself.
-- **Answer:** exactly one of the six types. The answer is forced into that list using the API's structured output.
-- **Model:** Claude Opus 5.5 (`claude-opus-5-5`) at low effort by default, with a Settings choice to use Claude Haiku 5.5 instead (cheaper, slightly less sharp).
-  - Rough cost for the one-time catch-up, if about one file in five is unsure: well under $2 on Opus 5.5, cents on Haiku 5.5.
-  - After that it costs a few cents a month.
-- **Library:** the official `anthropic` Python package. It makes the exe a few MB bigger.
-- **Failures:** no key, no internet, rate limit, refusal, any error. In every case the file keeps its name-rules type, the error is logged once per sync, and the file is asked again next sync. Sorting never blocks downloading.
 
 ## Moving the existing files (one time, repeatable)
 
 - **When:** on the first sync after the update, Home shows a banner: "New folder layout: move your 877 files into Semester folders?", with **Reorganize** and **Not now**. Until the student says yes, new files keep going into the old layout, so nothing is half-moved. After yes, every later sync puts files straight into the new layout.
 - **How:**
   - For every file the app tracks (the `files` table), compute its new path from the stored course, section, Moodle title and key.
-  - Re-sort it by reading the local file (step 1–4 above, with Claude only if turned on).
+  - Re-sort it by reading the local file (steps 1–7 above).
   - Move it with `os.replace` (same disk, instant, no copy), then update `rel_path`, `dup_of` references and `local_hashes`.
   - Empty folders left behind are removed. A folder that still has anything in it stays.
 - **Safety:**
@@ -134,9 +139,8 @@ Duplicate skipping, the "ask before downloading" queue, notifications, `index.ht
 
 ## Approaches considered
 
-1. **Free reading on the PC only:** offline and free, but it can't settle files whose title says nothing.
-2. **Claude for every file:** best sorting, but costs money, needs a key, and sends every file's text online. It also doesn't work for students without a key.
-3. **Both (chosen by the student):** free reading sorts everything, and Claude settles only the unsure files, when turned on. This is the best result with almost no cost and no dependency.
+1. **Free reading on the PC only (chosen by the student):** offline, free and the same for everyone the app is shared with. Its weak spot, files whose title says nothing, is covered by the section majority rule and the fix-by-hand menu.
+2. **An AI service (Claude) for unsure files:** sharper on odd files, but each student would need their own paid API key, and the file text leaves the PC. It was considered and dropped.
 
 For the move: doing it automatically and silently was rejected, because the student should see 877 files moving coming. Leaving old files where they are was rejected, because the mess stays.
 
@@ -145,12 +149,13 @@ For the move: doing it automatically and silently was rejected, because the stud
 - One tree for both sites, grouped by semester. The site name disappears from paths.
 - A section folder is dropped when it only repeats a type word, and kept for real topics and weeks.
 - The move needs one click (a banner) instead of happening on its own.
-- Opus 5.5 is the default model, with Haiku 5.5 selectable.
-- Up to ~6,000 characters of text are sent to Claude, and only for unsure files.
+- The short-form rules, the answer/solution rule, section majority and the slide-deck fallback.
+- Fixing a type by hand from the Recent uploads table, remembered for good.
 - `pypdf` is used for PDFs. PowerPoint and Word are read with the standard library.
 
 ## Left to the builder
 
 - The exact tag-stripping patterns and the word cap. They must be covered by tests using all 25 real course names in the current database.
 - The weak-word list and the title-area heuristics. They must be covered by tests using real files' first-page text (AI.pdf must come out as Tutorials).
-- How the Smart sorting card looks, following the existing Settings cards.
+- The exact short-form patterns. They must be covered by tests, including `AI.pdf` not matching `A1`.
+- How the right-click menu looks, following the existing popup menus.
