@@ -18,6 +18,8 @@ DEFAULT_CONFIG = {
     "notify": True,            # Windows notification when new files appear
     "auto_sync": False,
     "auto_time": "20:00",
+    # 1 = old folders (Site/Course/Type/Week), 2 = Semester/Course/Type/[topic].
+    "layout": 1,
     # Keywords are matched against the file name first, then the activity
     # name, then the week/section name. First category (in CATEGORY_ORDER)
     # that matches wins.

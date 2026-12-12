@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS links(
 CREATE TABLE IF NOT EXISTS asks(
   site TEXT, key TEXT, reason TEXT, decision TEXT, decided_at INTEGER,
   PRIMARY KEY(site, key));
+CREATE TABLE IF NOT EXISTS courses(
+  site TEXT, id INTEGER, folder TEXT, shortname TEXT, fullname TEXT,
+  PRIMARY KEY(site, id));
+CREATE TABLE IF NOT EXISTS sorting(
+  site TEXT, key TEXT, category TEXT, source TEXT, sure INTEGER, sha256 TEXT, sub TEXT,
+  PRIMARY KEY(site, key));
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER, finished INTEGER,
   summary TEXT);

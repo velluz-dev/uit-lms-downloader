@@ -1,0 +1,106 @@
+import hashlib
+import json
+
+import pytest
+
+from uitlms.config import DEFAULT_CONFIG
+from uitlms.db import open_db
+from uitlms.sync import Syncer
+
+NEW_COURSE = "Semester 4/CST-4104 Artificial Intelligence"
+OLD_COURSE = "LMS Archive/CST-4104 Artificial Intelligence - 2026S2D - CST-4104 Artificial Intelligence"
+
+
+class FakeMoodle:
+    base = "https://lms.example"
+
+    def __init__(self, data=b"v1"):
+        self.data = data
+
+    def download(self, url, tmp):
+        tmp.write_bytes(self.data)
+        return hashlib.sha256(self.data).hexdigest()
+
+
+def make(tmp_path, layout):
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg["root"] = str(tmp_path / "UIT-LMS")
+    cfg["layout"] = layout
+    cfg["notify"] = False
+    s = Syncer(cfg, log=lambda m: None)
+    s.root.mkdir(parents=True)
+    db = open_db(s.root)
+    s._build_hash_index(db)
+    tmpdir = s.root / ".uitlms" / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    return s, db, tmpdir
+
+
+def item(course, **kw):
+    it = {"site": "archive", "key": "mod:56373:/AI.pdf", "course": course, "category": "Lectures",
+          "week": "02 Tutorials", "sub": [], "module": "AI Note", "filename": "AI.pdf",
+          "url": "https://lms.example/AI.pdf", "size": 2, "tc": 1765500000, "tm": 1765500000}
+    it.update(kw)
+    return it
+
+
+def test_new_file_lands_in_new_layout(tmp_path):
+    s, db, tmpdir = make(tmp_path, 2)
+    s._process(FakeMoodle(), db, item(NEW_COURSE), tmpdir)
+    rel = NEW_COURSE + "/Tutorials/AI.pdf"
+    assert (s.root / rel).read_bytes() == b"v1"
+    row = db.execute("SELECT category, rel_path FROM files").fetchone()
+    assert (row["category"], row["rel_path"]) == ("Tutorials", rel)
+    srt = db.execute("SELECT category, source, sure, sub FROM sorting").fetchone()
+    assert (srt["category"], srt["source"], srt["sure"], json.loads(srt["sub"])) == \
+        ("Tutorials", "section", 1, [])
+
+
+def test_layout1_unchanged(tmp_path):
+    s, db, tmpdir = make(tmp_path, 1)
+    s._process(FakeMoodle(), db, item(OLD_COURSE), tmpdir)
+    assert (s.root / OLD_COURSE / "Lectures" / "02 Tutorials" / "AI.pdf").exists()
+    assert db.execute("SELECT count(*) FROM sorting").fetchone()[0] == 0
+
+
+def test_unsure_file_follows_section_majority(tmp_path):
+    s, db, tmpdir = make(tmp_path, 2)
+    for i in (1, 2):
+        s._process(FakeMoodle(f"t{i}".encode()), db,
+                   item(NEW_COURSE, key=f"mod:{i}:/Tutorial_{i}.pdf", filename=f"Tutorial_{i}.pdf",
+                        module=f"Tutorial {i}", week="07 Relations"), tmpdir)
+    s._process(FakeMoodle(b"odd"), db, item(NEW_COURSE, key="mod:9:/data.csv", filename="data.csv",
+                                            module="data", week="07 Relations"), tmpdir)
+    assert (s.root / NEW_COURSE / "Tutorials" / "07 Relations" / "data.csv").exists()
+
+
+def test_manual_type_survives_update(tmp_path):
+    s, db, tmpdir = make(tmp_path, 2)
+    s._process(FakeMoodle(b"v1"), db, item(NEW_COURSE), tmpdir)
+    old, new = NEW_COURSE + "/Tutorials/AI.pdf", NEW_COURSE + "/Lectures/AI.pdf"
+    (s.root / new).parent.mkdir(parents=True)
+    (s.root / old).rename(s.root / new)
+    db.execute("UPDATE files SET rel_path=?, category='Lectures'", (new,))
+    db.execute("UPDATE sorting SET category='Lectures', source='you'")
+    db.commit()
+    s._build_hash_index(db)
+    s._process(FakeMoodle(b"v2"), db, item(NEW_COURSE, tm=1765600000, size=3), tmpdir)
+    assert (s.root / new).read_bytes() == b"v2"
+    assert db.execute("SELECT rel_path FROM files").fetchone()[0] == new
+
+
+def test_collect_records_courses(tmp_path):
+    s, db, tmpdir = make(tmp_path, 2)
+
+    class M(FakeMoodle):
+        def call(self, fn, **kw):
+            return {"core_course_get_contents": [{"section": 2, "name": "Tutorials", "modules": []}],
+                    "mod_assign_get_assignments": {"courses": []},
+                    "mod_quiz_get_quizzes_by_courses": {"quizzes": []}}[fn]
+    course = {"id": 7, "shortname": "CST-4104 Artificial Intelligence - 2026S2D",
+              "fullname": "CST-4104 Artificial Intelligence"}
+    s._collect(M(), "archive", [course], db)
+    row = db.execute("SELECT * FROM courses").fetchone()
+    assert (row["site"], row["id"], row["shortname"]) == ("archive", 7, course["shortname"])
+    from uitlms.naming import course_folder
+    assert row["folder"] == "LMS Archive/" + course_folder(course)

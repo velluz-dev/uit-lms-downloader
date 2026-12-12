@@ -8,12 +8,15 @@ import threading
 import time
 from pathlib import Path
 
+from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
 from .db import open_db
 from .index_page import write_index
+from .layout import target_rel
 from .moodle import Moodle, MoodleError, clean_url, connect, has_login
 from .naming import (
     categorize,
+    course_dir,
     course_folder,
     course_semester,
     fmt_size,
@@ -25,6 +28,7 @@ from .naming import (
     week_folder,
 )
 from .notifications import notify_summary
+from .reader import read_doc
 
 
 class Syncer:
@@ -34,6 +38,7 @@ class Syncer:
         self.progress = progress or (lambda done, total: None)
         self.stop_flag = stop_flag or threading.Event()
         self.root = Path(cfg["root"]).expanduser()
+        self.layout2 = int(cfg.get("layout") or 1) >= 2   # Semester/Course/Type folders
         self.changes = []       # (kind, rel_path, note)
         self.counts = {"new": 0, "updated": 0, "duplicate": 0, "unchanged": 0,
                        "waiting": 0, "skipped": 0, "failed": 0}
@@ -89,12 +94,17 @@ class Syncer:
             cdir = course_folder(c)
             if prefix:
                 cdir = f"{prefix}/{cdir}"
+            db.execute("INSERT OR REPLACE INTO courses VALUES(?,?,?,?,?)",
+                       (site, c["id"], cdir, c.get("shortname"), c.get("fullname")))
+            if self.layout2:
+                cdir = course_dir(c.get("shortname"), c.get("fullname"))
             course_dir_by_id[c["id"]] = cdir
             try:
                 sections = m.call("core_course_get_contents", courseid=c["id"])
             except MoodleError as e:
                 self.log(f"  ! {c.get('shortname')}: can't read course ({e})")
                 continue
+            db.commit()
             n_before = len(items)
             for sec in sections:
                 week = week_folder(sec)
@@ -278,6 +288,8 @@ class Syncer:
         # Teacher replaced a file we already have -> overwrite in place.
         if row and row["rel_path"] and (self.root / row["rel_path"]).exists():
             old = self.root / row["rel_path"]
+            if self.layout2:
+                it["category"] = row["category"]     # keep the sorted type, not the name guess
             if digest == row["sha256"]:
                 tmp.unlink(missing_ok=True)
                 self._touch(old, it)
@@ -286,15 +298,26 @@ class Syncer:
                 self.counts["unchanged"] += 1
                 return
             os.replace(tmp, old)
+            rel = row["rel_path"]
+            if self.layout2:                          # new content: sort it again
+                d = self._decide(db, it, old)
+                it["category"] = d.category
+                want = self._target2(it, d.category)
+                if d.category != row["category"] and want != old:
+                    want = unique_path(want)
+                    want.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(old, want)
+                    old, rel = want, want.relative_to(self.root).as_posix()
+                self._remember(db, it, d, digest)
             self._touch(old, it)
             if self.hash_index.get(row["sha256"]) == row["rel_path"]:
                 del self.hash_index[row["sha256"]]
-            self.hash_index.setdefault(digest, row["rel_path"])
-            self._save(db, it, row["rel_path"], digest, "updated", None, row, now)
+            self.hash_index.setdefault(digest, rel)
+            self._save(db, it, rel, digest, "updated", None, row, now)
             self.counts["updated"] += 1
-            self.changes.append(("updated", row["rel_path"], "teacher uploaded a new version"))
+            self.changes.append(("updated", rel, "teacher uploaded a new version"))
             self.news.append((it["category"], it["course"], it["filename"], "updated"))
-            self.log(f"  ~ updated: {row['rel_path']}")
+            self.log(f"  ~ updated: {rel}")
             return
 
         # Exact duplicate of something already in the folder?
@@ -303,22 +326,60 @@ class Syncer:
             tmp.unlink(missing_ok=True)
             self._save(db, it, None, digest, "duplicate", existing, row, now)
             self.counts["duplicate"] += 1
-            target_rel = self._target(it).relative_to(self.root).as_posix()
+            would = self._target2(it, it["category"]) if self.layout2 else self._target(it)
+            target_rel = would.relative_to(self.root).as_posix()
             self.changes.append(("duplicate", target_rel, f"same as {existing}"))
             self.log(f"  = duplicate skipped: {it['filename']}  (same as {existing})")
             return
 
-        target = unique_path(self._target(it))
+        if self.layout2:
+            d = self._decide(db, it, tmp)
+            it["category"] = d.category
+            target = unique_path(self._target2(it, d.category))
+        else:
+            target = unique_path(self._target(it))
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(tmp, target)
         self._touch(target, it)
         rel = target.relative_to(self.root).as_posix()
         self.hash_index[digest] = rel
         self._save(db, it, rel, digest, "new", None, row, now)
+        if self.layout2:
+            self._remember(db, it, d, digest)
         self.counts["new"] += 1
         self.changes.append(("new", rel, ""))
         self.news.append((it["category"], it["course"], it["filename"], "new"))
         self.log(f"  + {rel}")
+
+    # ---- sorting (layout 2) ----------------------------------------------
+    def _decide(self, db, it, path: Path) -> Decision:
+        """The file's type: the student's own choice, else content and name rules,
+        else the majority of the sure files in the same section."""
+        got = db.execute("SELECT category, source FROM sorting WHERE site=? AND key=?",
+                         (it["site"], it["key"])).fetchone()
+        if got and got["source"] == "you":
+            return Decision(got["category"], "you", True)
+        doc = read_doc(path, suffix=Path(it["filename"]).suffix)
+        d = classify(self.cfg, it["filename"], it["module"], it["week"], doc,
+                     is_assign=it["key"].startswith("assign:"))
+        if not d.sure:
+            sibs = db.execute(
+                "SELECT s.category FROM sorting s JOIN files f ON f.site=s.site AND f.key=s.key "
+                "WHERE f.site=? AND f.course=? AND f.week=? AND s.sure=1 AND s.key<>?",
+                (it["site"], it["course"], it["week"], it["key"])).fetchall()
+            d = apply_majority([("s", Decision(r[0], "x", True)) for r in sibs] + [("s", d)])[-1]
+        return d
+
+    @staticmethod
+    def _remember(db, it, d: Decision, digest):
+        db.execute("INSERT OR REPLACE INTO sorting VALUES(?,?,?,?,?,?,?)",
+                   (it["site"], it["key"], d.category, d.source, int(d.sure), digest,
+                    json.dumps(list(it["sub"]), ensure_ascii=False)))
+        db.commit()
+
+    def _target2(self, it, category) -> Path:
+        return self.root / target_rel(it["course"], category, it["week"], list(it["sub"]),
+                                      it["filename"], len(str(self.root)), self.MAX_PATH_LEN)
 
     def _ask_reason(self, it):
         """Return why this file needs the user's OK before downloading, or None."""
