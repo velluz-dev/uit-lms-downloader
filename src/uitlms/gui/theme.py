@@ -113,12 +113,16 @@ class Theme:
             return 0
         return max(1, round(n * self.scale))
 
+    def _size(self, points: float) -> int:
+        """Tk wants whole numbers; a negative size is in pixels, so half points work."""
+        return -max(1, round(points * 96 / 72 * self.scale))
+
     def font(self, role: str) -> tuple:
         size, face, bold = _ROLES[role]
         regular, semibold = self._faces[face]
         if bold:
-            return (semibold, size) if semibold else (regular, size, "bold")
-        return (regular, size)
+            return (semibold, self._size(size)) if semibold else (regular, self._size(size), "bold")
+        return (regular, self._size(size))
 
     def icon_font(self, size: float = 11) -> tuple:
-        return (self._icon or self._faces["text"][0], size)
+        return (self._icon or self._faces["text"][0], self._size(size))
