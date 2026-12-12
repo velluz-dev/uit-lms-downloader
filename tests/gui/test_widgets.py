@@ -55,14 +55,8 @@ def test_format_tag(name, tag):
 
 
 @pytest.fixture
-def root():
-    try:
-        r = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    r.withdraw()
-    yield r
-    r.destroy()
+def root(host):
+    return host
 
 
 @pytest.mark.parametrize("scale", [1.0, 2.0])

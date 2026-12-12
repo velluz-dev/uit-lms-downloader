@@ -35,12 +35,8 @@ def test_select_all():
 
 
 @pytest.fixture
-def table():
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    root.withdraw()
+def table(host):
+    root = host
     th = Theme("light", 1.0, {"Segoe UI"})
     cols = [Column("choice", "Choice", 90, kind="pill"),
             Column("file", "File", 200, stretch=True, kind="file"),
@@ -51,8 +47,7 @@ def table():
              "size": f"{i} MB"} for i in range(5)]
     t.set_rows(rows)
     root.update()
-    yield t
-    root.destroy()
+    return t
 
 
 def test_set_rows_resets_selection(table):
