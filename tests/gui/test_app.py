@@ -76,3 +76,28 @@ def test_home_apply_renders_counts_and_rows(app):
     assert home.recent.rows == [] and home.deadlines.rows == []
     assert home.banner.winfo_manager() == ""
     assert app.tabs._tabs["queue"][0].cget("text") == "Queue"
+
+
+def test_courses_skipped_and_search(app):
+    app.cfg["semesters"] = [1]
+    app.cfg["excluded_courses"] = {"lms": ["2"], "archive": []}
+    courses = [("lms", {"id": 1, "shortname": "CST-1201-D", "fullname": "CST-1201 Calculus"}),
+               ("lms", {"id": 2, "shortname": "CST-1301-D", "fullname": "CST-1301 Business"}),
+               ("lms", {"id": 3, "shortname": "CST-4105", "fullname": "CST-4105 Java"})]
+    page = app.pages["courses"]
+    page.set_courses(courses)
+    app.win.update()
+    rows = {r["id"]: r for r in page.table.rows}
+    assert not rows["lms:1"].get("muted") and rows["lms:1"]["name"][1] is None
+    assert rows["lms:2"]["muted"] and rows["lms:2"]["name"][1] == "Skipped"
+    assert rows["lms:3"]["muted"] and rows["lms:3"]["name"][1] == "Skipped"
+    labels = {k: cb.label.cget("text") for k, cb in page.sem_checks.items()}
+    assert labels[1] == "Semester 1 · 2" and labels[4] == "Semester 4 · 1"
+
+    page.search_var.set("4105")
+    app.win.update()
+    assert [r["id"] for r in page.table.rows] == ["lms:3"]
+    page.search_var.set("")
+
+    assert page.table.on_cell_click("lms:1", "sync") is True
+    assert "1" in app.cfg["excluded_courses"]["lms"]

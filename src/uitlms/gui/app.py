@@ -333,6 +333,9 @@ class App:
                 self.refresh_dashboard()
         self.bg(lambda: set_decisions(root, choices), done)
 
+    def save_cfg(self):
+        save_config(self.cfg)
+
     def save_settings(self):
         page = self.pages.get("settings")
         if page is not None and hasattr(page, "commit"):
