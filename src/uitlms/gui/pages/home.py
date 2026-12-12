@@ -7,9 +7,10 @@ import webbrowser
 from ...notifications import _plural, _short_course
 from ..dashboard import _upload_time, friendly_date, friendly_when
 from ..table import Column, DataTable
-from ..widgets import Banner, Button, Card, FitLabel, Link, ProgressBar, ScrollFrame
+from ..widgets import Banner, Button, Card, FitLabel, Link, ProgressBar, ScrollFrame, popup_menu
 
 METRICS = ["Lectures", "Tutorials", "Assignments", "Tests"]
+TYPES = ["Lectures", "Tutorials", "Assignments", "Tests", "Reference Books", "Others"]
 
 
 class HomePage(tk.Frame):
@@ -53,6 +54,12 @@ class HomePage(tk.Frame):
         self.banner = Banner(page, th, self.banner_var, "Review in Queue",
                              lambda: app.select_tab("queue"))
         self._sync_card = sync
+
+        # ---- one-time move into the new folder layout
+        self.layout_var = tk.StringVar()
+        self.layout_banner = Banner(page, th, self.layout_var, "Reorganize", app.reorganize,
+                                    tone="info", icon="folder",
+                                    secondary=("Not now", self.hide_layout_banner))
 
         # ---- metric cards
         self.metrics = tk.Frame(page, bg=c["bg"])
@@ -111,7 +118,7 @@ class HomePage(tk.Frame):
             [Column("type", "Type", 116, kind="dot"), Column("course", "Course", 92, kind="muted"),
              Column("file", "File", 220, stretch=True, kind="file"),
              Column("up", "Uploaded", 104, align="e", kind="num")],
-            on_double=self.open_recent,
+            on_double=self.open_recent, on_right_click=self.type_menu,
             empty=("doc", "No files yet", "Click Sync now to download your courses."))
         self.recent.pack(fill="both", expand=True)
 
@@ -251,6 +258,26 @@ class HomePage(tk.Frame):
             self.app.select_tab("queue")
         elif r["rel_path"]:
             self.app.open_path(self.app.root_dir() / r["rel_path"])
+
+    def show_layout_banner(self, n):
+        self.layout_var.set(f"New folder layout: move your {_plural(n, 'file')} into "
+                            "Semester / Course / Type folders?")
+        self.layout_banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
+
+    def hide_layout_banner(self):
+        self.layout_banner.pack_forget()
+
+    def type_menu(self, rid, x, y):
+        """Right-click on a recent file: move it to another type folder."""
+        r = self._recent_map.get(rid)
+        if not r or not r["rel_path"]:
+            return
+        if int(self.app.cfg.get("layout") or 1) < 2:
+            items = [("Reorganize your folder first", None)]
+        else:
+            items = [(t, (lambda t=t: self.app.set_type(r["site"], r["key"], t)), t == r["category"])
+                     for t in TYPES]
+        popup_menu(self.recent.body, self.app.theme, items, x, y)
 
     def open_deadline(self, rid):
         url = self._deadline_urls.get(rid)

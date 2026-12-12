@@ -306,3 +306,86 @@ def test_home_tables_keep_three_rows_at_min_height(host, tmp_path, monkeypatch, 
     finally:
         host.withdraw()
         a.close()
+
+
+def test_layout_banner_shows_and_runs(app, monkeypatch):
+    monkeypatch.setattr(appmod, "needs_reorganize", lambda root, cfg: 5)
+    calls = []
+    monkeypatch.setattr(appmod, "plan_moves", lambda *a, **k: calls.append("plan") or [])
+    monkeypatch.setattr(appmod, "apply_moves",
+                        lambda *a, **k: calls.append("apply") or {"moved": 0, "unchanged": 0,
+                                                                  "skipped": 0, "failed": 0})
+    home = app.pages["home"]
+    app.refresh_layout()
+    assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
+    assert "5 files" in home.layout_var.get()
+    app.reorganize()
+    assert _pump_until(app, lambda: app.cfg.get("layout") == 2 and not app.state["busy"])
+    assert calls == ["plan", "apply"]
+    assert home.layout_banner.winfo_manager() == ""
+
+
+def test_layout_banner_not_now(app, monkeypatch):
+    monkeypatch.setattr(appmod, "needs_reorganize", lambda root, cfg: 5)
+    home = app.pages["home"]
+    app.refresh_layout()
+    assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
+    home.hide_layout_banner()
+    assert home.layout_banner.winfo_manager() == ""
+    assert app.cfg.get("layout", 1) == 1
+
+
+def test_new_install_skips_banner(app, monkeypatch):
+    monkeypatch.setattr(appmod, "needs_reorganize", lambda root, cfg: 0)
+    app.refresh_layout()
+    assert _pump_until(app, lambda: app.cfg.get("layout") == 2)
+    assert app.pages["home"].layout_banner.winfo_manager() == ""
+
+
+def test_right_click_menu_sets_type(app, monkeypatch):
+    import time
+    import uitlms.gui.pages.home as homemod
+    app.cfg["layout"] = 2
+    app.apply_dashboard(_dash(int(time.time())))
+    shown = []
+    monkeypatch.setattr(homemod, "popup_menu", lambda anchor, th, items, x, y: shown.append(items))
+    picked = []
+    monkeypatch.setattr(app, "set_type", lambda site, key, cat: picked.append((site, key, cat)))
+    home = app.pages["home"]
+    home.type_menu(0, 10, 10)
+    items = shown[-1]
+    labels = [it[0] for it in items if it]
+    assert labels == ["Lectures", "Tutorials", "Assignments", "Tests", "Reference Books", "Others"]
+    assert [it for it in items if it and it[2]][0][0] == "Lectures"        # current type ticked
+    dict((it[0], it[1]) for it in items if it)["Tutorials"]()
+    assert picked == [("lms", "k1", "Tutorials")]
+    home.type_menu(1, 10, 10)                       # a queued file has no menu
+    assert len(shown) == 1
+    app.cfg["layout"] = 1
+    home.type_menu(0, 10, 10)
+    assert [it[0] for it in shown[-1]] == ["Reorganize your folder first"]
+
+
+def test_set_type_moves_file_and_remembers(app):
+    from uitlms.db import open_db
+    root = app.root_dir()
+    course = "Semester 4/CST-4104 Artificial Intelligence"
+    old = f"{course}/Lectures/AI.pdf"
+    (root / old).parent.mkdir(parents=True)
+    (root / old).write_bytes(b"ai")
+    db = open_db(root)
+    db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path, status,"
+               " sha256) VALUES('lms','k1',?,'Lectures','02 Tutorials','AI Note','AI.pdf',?,'new','h')",
+               (course, old))
+    db.execute("INSERT INTO sorting VALUES('lms','k1','Lectures','fallback',0,'h','[]')")
+    db.commit()
+    db.close()
+    app.set_type("lms", "k1", "Tutorials")
+    new = root / course / "Tutorials" / "AI.pdf"
+    assert _pump_until(app, lambda: new.exists())
+    assert not (root / course / "Lectures").exists()               # emptied folder removed
+    db = open_db(root)
+    assert db.execute("SELECT rel_path, category FROM files").fetchone()[:] == \
+        (f"{course}/Tutorials/AI.pdf", "Tutorials")
+    assert db.execute("SELECT category, source FROM sorting").fetchone()[:] == ("Tutorials", "you")
+    db.close()

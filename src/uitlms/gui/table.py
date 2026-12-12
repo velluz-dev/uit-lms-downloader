@@ -57,7 +57,8 @@ class SelectionModel:
 class DataTable(tk.Frame):
     def __init__(self, parent, theme: Theme, columns, selectmode="browse",
                  on_double: Optional[Callable] = None, on_cell_click: Optional[Callable] = None,
-                 empty=("doc", "No data", ""), bg_key="card", min_rows=3):
+                 empty=("doc", "No data", ""), bg_key="card", min_rows=3,
+                 on_right_click: Optional[Callable] = None):
         self.theme = theme
         self._bg = theme.c[bg_key]
         super().__init__(parent, bg=self._bg)
@@ -65,6 +66,7 @@ class DataTable(tk.Frame):
         self.rows: list = []
         self.selection = SelectionModel(selectmode)
         self.on_double, self.on_cell_click = on_double, on_cell_click
+        self.on_right_click = on_right_click
         self.rh, self.hh = theme.px(38), theme.px(32)
         self.pad = theme.px(12)
         self._top = 0
@@ -92,6 +94,7 @@ class DataTable(tk.Frame):
         self.header.bind("<Configure>", lambda e: self._draw_header())
         b.bind("<Button-1>", self._on_click)
         b.bind("<Double-1>", self._on_double)
+        b.bind("<Button-3>", self._on_right)
         b.bind("<Motion>", self._on_motion)
         b.bind("<Leave>", self._on_leave)
         b.bind("<B1-Motion>", self._on_drag)
@@ -405,6 +408,15 @@ class DataTable(tk.Frame):
         i = self._index_at(e.y)
         if i is not None and self.on_double:
             self.on_double(self.rows[i]["id"])
+
+    def _on_right(self, e):
+        i = self._index_at(e.y)
+        if i is None or not self.on_right_click:
+            return
+        if i not in self.selection.selected:
+            self.selection.click(i)
+            self.redraw()
+        self.on_right_click(self.rows[i]["id"], e.x_root, e.y_root)
 
     def _on_motion(self, e):
         i = self._index_at(e.y)

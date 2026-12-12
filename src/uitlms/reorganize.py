@@ -34,6 +34,13 @@ class Move(NamedTuple):
     sub: list
 
 
+NEW_TOP = ("Semester ", "Other courses/")
+
+
+def in_new_layout(rel: str) -> bool:
+    return rel.startswith(NEW_TOP)
+
+
 def _move(src: Path, dst: Path):
     os.replace(src, dst)
 
@@ -57,19 +64,22 @@ def needs_reorganize(root: Path, cfg: dict) -> int:
     db = open_db(Path(root))
     try:
         rows = db.execute("SELECT rel_path FROM files WHERE rel_path IS NOT NULL").fetchall()
-        return sum(1 for (rel,) in rows if (Path(root) / rel).exists())
+        return sum(1 for (rel,) in rows if not in_new_layout(rel) and (Path(root) / rel).exists())
     finally:
         db.close()
 
 
-def plan_moves(root: Path, db, cfg, progress=None, stop=None) -> list:
+def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=False) -> list:
+    """only_old: just the files still in the old layout (resuming a stopped or partly
+    blocked move)."""
     root = Path(root)
     cmap = _course_map(db)
     manual = {(r["site"], r["key"]): r["category"] for r in db.execute(
         "SELECT site, key, category FROM sorting WHERE source='you'")}
     rows = [r for r in db.execute(
         "SELECT site, key, course, week, module, filename, rel_path FROM files "
-        "WHERE rel_path IS NOT NULL") if (root / r["rel_path"]).exists()]
+        "WHERE rel_path IS NOT NULL") if (root / r["rel_path"]).exists()
+        and not (only_old and in_new_layout(r["rel_path"]))]
     found = []
     for i, r in enumerate(rows, 1):
         if stop is not None and stop.is_set():

@@ -1,5 +1,6 @@
 """The desktop window: state, worker threads and actions. Pages live in gui/pages/."""
 
+import json
 import os
 import queue
 import subprocess
@@ -13,11 +14,16 @@ from tkinter import messagebox
 
 from ..config import DEFAULT_CONFIG, load_config, save_config
 from ..constants import APP_NAME, SITES
+from ..db import open_db
 from ..credentials import delete_login, delete_password, keyring_ok, load_login, load_password
+from ..index_page import write_index
+from ..layout import target_rel
 from ..moodle import connect, has_login
+from ..naming import unique_path
 from ..notifications import notify
 from ..paths import resource_dir
 from ..pending import list_waiting, set_decisions
+from ..reorganize import _prune, apply_moves, needs_reorganize, plan_moves
 from ..scheduler import schedule_daily, unschedule_daily
 from ..sync import Syncer
 from .dashboard import dashboard_data
@@ -41,6 +47,7 @@ class App:
         self.waiting: list = []          # rows from list_waiting; "decision" edited in place
         self.waiting_loaded = False
         self._busy_jobs = 0              # worker jobs running; busy while any is
+        self.layout_pending = 0          # files waiting for the one-time folder move
         self._owns_root = root is None
         self.win = root if root is not None else tk.Tk()
         self.win.title(APP_NAME)
@@ -156,6 +163,8 @@ class App:
         self.pages["courses"].set_courses(self.state["courses"])
         if self.waiting_loaded:
             self.pages["queue"].apply(self.waiting)
+        if self.layout_pending:
+            home.show_layout_banner(self.layout_pending)
 
     def close(self):
         try:
@@ -176,6 +185,7 @@ class App:
         self.refresh_accounts()
         self.select_tab("home")
         self.refresh_dashboard()
+        self.refresh_layout()
         self.reload_waiting()
         if any(has_login(s) for s in SITES):
             self.in_thread(self.load_courses)
@@ -447,6 +457,8 @@ class App:
             sy = Syncer(self.cfg, log=self.log, progress=lambda d, t: self.q.put(("prog", (d, t))),
                         stop_flag=self.stop)
             sy.run()
+            if sy.layout2 and needs_reorganize(self.root_dir(), {"layout": 1}):
+                self._move_files(self.root_dir())   # files a locked move left behind
 
             def after():
                 self.refresh_dashboard()
@@ -458,6 +470,117 @@ class App:
                     self.reload_waiting()
             self.q.put(("call", after))
         self.in_thread(work)
+
+    # ================================================================ folder layout
+    def refresh_layout(self):
+        """Offer the one-time move into Semester / Course / Type folders, if needed."""
+        if int(self.cfg.get("layout") or 1) >= 2:
+            return
+        root, cfg = self.root_dir(), dict(self.cfg)
+        self.bg(lambda: needs_reorganize(root, cfg), self._apply_layout)
+
+    def _apply_layout(self, n):
+        if isinstance(n, Exception):
+            return
+        if not n:                       # nothing downloaded yet: start in the new layout
+            self.cfg["layout"] = 2
+            self.save_cfg()
+            return
+        self.layout_pending = n
+        self.pages["home"].show_layout_banner(n)
+
+    def _move_files(self, root):
+        """Worker thread: sort and move files still in the old layout. None if stopped
+        before anything moved."""
+        db = open_db(root)
+        try:
+            self.q.put(("call", lambda: self.pages["home"].set_status("Sorting your files…")))
+            prog = lambda d, t: self.q.put(("prog", (d, t)))       # noqa: E731
+            moves = plan_moves(root, db, self.cfg, progress=prog, stop=self.stop, only_old=True)
+            if self.stop.is_set():
+                return None
+            self.log(f"Moving {len(moves)} file(s) into the new folders…")
+            counts = apply_moves(root, db, moves, self.log, progress=prog, stop=self.stop)
+            write_index(root, db)
+            return counts
+        finally:
+            db.close()
+
+    def reorganize(self):
+        if self.state["busy"]:
+            messagebox.showinfo(APP_NAME, "Wait for the sync to finish, then reorganize.",
+                                parent=self.win)
+            return
+        self.pages["home"].hide_layout_banner()
+        self.layout_pending = 0
+        self.stop.clear()
+        root = self.root_dir()
+
+        def work():
+            counts = self._move_files(root)
+
+            def after():
+                if counts is None or self.stop.is_set():
+                    self.log("Stopped. Files not moved yet stay where they were.")
+                    self.refresh_layout()
+                    return
+                self.cfg["layout"] = 2
+                self.save_cfg()
+                msg = f"Done: {counts['moved']} file(s) moved into the new folders."
+                if counts["skipped"]:
+                    msg += (f" {counts['skipped']} were open in another program and will be "
+                            "moved after the next sync.")
+                self.log(msg)
+                self.refresh_dashboard()
+                self.reload_waiting()
+            self.q.put(("call", after))
+        self.in_thread(work)
+
+    def set_type(self, site, key, category):
+        """Move one file to another type folder and remember the student's choice."""
+        root = self.root_dir()
+
+        def work():
+            db = open_db(root)
+            try:
+                r = db.execute("SELECT course, week, rel_path, sha256 FROM files "
+                               "WHERE site=? AND key=?", (site, key)).fetchone()
+                if not r or not r["rel_path"] or not (root / r["rel_path"]).exists():
+                    return None
+                got = db.execute("SELECT sub FROM sorting WHERE site=? AND key=?",
+                                 (site, key)).fetchone()
+                sub = json.loads(got["sub"]) if got and got["sub"] else []
+                old = root / r["rel_path"]
+                want = root / target_rel(r["course"], category, r["week"] or "", sub, old.name,
+                                         len(str(root)))
+                rel = r["rel_path"]
+                if want != old:
+                    want = unique_path(want)
+                    want.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(old, want)
+                    rel = want.relative_to(root).as_posix()
+                db.execute("UPDATE files SET rel_path=?, category=? WHERE site=? AND key=?",
+                           (rel, category, site, key))
+                db.execute("UPDATE files SET dup_of=? WHERE dup_of=?", (rel, r["rel_path"]))
+                db.execute("INSERT OR REPLACE INTO sorting VALUES(?,?,?,?,?,?,?)",
+                           (site, key, category, "you", 1, r["sha256"],
+                            json.dumps(sub, ensure_ascii=False)))
+                db.commit()
+                write_index(root, db)
+                if rel != r["rel_path"]:
+                    _prune(root, old.parent)
+                return rel
+            finally:
+                db.close()
+
+        def done(rel):
+            if isinstance(rel, Exception):
+                messagebox.showerror(APP_NAME, f"Couldn't move the file: {rel}", parent=self.win)
+                return
+            if rel:
+                self.log(f"Moved to {category}: {rel}")
+            self.refresh_dashboard()
+        self.bg(work, done)
 
     def stop_sync(self):
         self.stop.set()

@@ -114,3 +114,12 @@ def test_redraw_reuses_text_measurements(shown, monkeypatch):
     table.redraw()
     assert table.body.find_withtag("r4")
     assert calls == []
+
+
+def test_right_click_reports_row(shown):
+    from types import SimpleNamespace
+    got = []
+    shown.on_right_click = lambda rid, x, y: got.append((rid, x, y))
+    shown._on_right(SimpleNamespace(x=20, y=shown.rh * 2 + 5, x_root=100, y_root=200))
+    assert got == [("r2", 100, 200)]
+    assert shown.selected_ids() == ["r2"]

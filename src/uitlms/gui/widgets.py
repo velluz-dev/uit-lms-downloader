@@ -526,7 +526,7 @@ class Pill(tk.Canvas):
 
 class Banner(tk.Frame):
     def __init__(self, parent, theme: Theme, textvariable, action_text, action, tone="warning",
-                 icon="warn", bg_key="bg"):
+                 icon="warn", bg_key="bg", secondary=None):
         fg, bg, border = tone_colors(theme, tone)
         outer = theme.c[bg_key]
         super().__init__(parent, bg=outer)
@@ -545,6 +545,11 @@ class Banner(tk.Frame):
             for w in [link] + link._labels:
                 w.configure(bg=bg)
             link.pack(side="right")
+        if secondary:                                    # (text, command), e.g. "Not now"
+            other = Link(body, theme, secondary[0], secondary[1], bg_key=bg_key, color_key="muted")
+            for w in [other] + other._labels:
+                w.configure(bg=bg)
+            other.pack(side="right", padx=(0, theme.px(18)))
         self._colors = (bg, border, outer)
         self.bind("<Configure>", self._redraw)
 
@@ -652,7 +657,7 @@ class TextInput(tk.Frame):
 class _Popup(tk.Toplevel):
     """Borderless themed list below an anchor widget."""
 
-    def __init__(self, anchor, theme: Theme, items, min_width=0):
+    def __init__(self, anchor, theme: Theme, items, min_width=0, at=None):
         super().__init__(anchor)
         c = theme.c
         self.theme = theme
@@ -672,10 +677,14 @@ class _Popup(tk.Toplevel):
                             font=theme.icon_font(9) if theme.has_icons else theme.font("body"),
                             width=2, bg=c["card"], fg=c["accent"])
             mark.pack(side="left", padx=(theme.px(4), 0))
-            lab = tk.Label(row, text=label, font=theme.font("body"), bg=c["card"], fg=c["text"],
-                           anchor="w", padx=theme.px(6), pady=theme.px(6))
+            lab = tk.Label(row, text=label, font=theme.font("body"), bg=c["card"],
+                           fg=c["text"] if cb else c["faint"], anchor="w", padx=theme.px(6),
+                           pady=theme.px(6))
             lab.pack(side="left", fill="x", expand=True)
             parts = (row, mark, lab)
+            if cb is None:                               # a disabled, informational item
+                row.configure(cursor="arrow")
+                continue
 
             def enter(_e, ps=parts):
                 for p in ps:
@@ -694,11 +703,16 @@ class _Popup(tk.Toplevel):
                 p.bind("<ButtonRelease-1>", pick)
         self.update_idletasks()
         w = max(self.winfo_reqwidth(), min_width)
-        x = anchor.winfo_rootx()
-        y = anchor.winfo_rooty() + anchor.winfo_height() + theme.px(4)
-        right = anchor.winfo_rootx() + anchor.winfo_width()
-        if x + w > anchor.winfo_screenwidth():
-            x = right - w
+        if at is not None:                                # a context menu at the pointer
+            x, y = at
+            x = min(x, anchor.winfo_vrootx() + anchor.winfo_screenwidth() - w)
+            y = min(y, anchor.winfo_vrooty() + anchor.winfo_screenheight() - self.winfo_reqheight())
+        else:
+            x = anchor.winfo_rootx()
+            y = anchor.winfo_rooty() + anchor.winfo_height() + theme.px(4)
+            right = anchor.winfo_rootx() + anchor.winfo_width()
+            if x + w > anchor.winfo_screenwidth():
+                x = right - w
         self.geometry(f"{w}x{self.winfo_reqheight()}+{x}+{y}")
         self.bind("<Escape>", lambda e: self.close())
         self.bind("<ButtonPress-1>", self._outside, add="+")
@@ -720,6 +734,11 @@ class _Popup(tk.Toplevel):
         except tk.TclError:
             pass
         self.destroy()
+
+
+def popup_menu(anchor, theme: Theme, items, x, y):
+    """Right-click menu at screen point (x, y). items: (label, command or None, checked)."""
+    return _Popup(anchor, theme, items, at=(x, y))
 
 
 class _DropBase(tk.Canvas):

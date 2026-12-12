@@ -125,3 +125,17 @@ def test_needs_reorganize(world, tmp_path):
     cfg["layout"] = 2
     assert reorg.needs_reorganize(root, cfg) == 0
     assert reorg.needs_reorganize(tmp_path / "empty", {"layout": 1}) == 0
+
+
+def test_resume_handles_only_leftovers(world, monkeypatch):
+    root, db, cfg, _ = world
+    real = reorg._move
+    monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
+                        if s.name == "AI.pdf" else real(s, d))
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    assert reorg.needs_reorganize(root, cfg) == 1                  # only AI.pdf is left
+    monkeypatch.setattr(reorg, "_move", real)
+    left = reorg.plan_moves(root, db, cfg, only_old=True)
+    assert [m.key for m in left] == ["mod:1:/AI.pdf"]
+    reorg.apply_moves(root, db, left, log=lambda m: None)
+    assert reorg.needs_reorganize(root, cfg) == 0
