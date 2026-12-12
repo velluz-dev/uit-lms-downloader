@@ -80,3 +80,58 @@ def test_semester_dir_and_course_dir():
     assert course_dir(A + "CST-4204 Linear Algebra - 2026S2D - CST-4204 Linear Algebra") == \
         "Semester 4/CST-4204 Linear Algebra"
     assert course_dir("Library Orientation", "") == "Other courses/Library Orientation"
+
+
+from uitlms.layout import section_dir, section_type, target_rel  # noqa: E402
+
+AI = "Semester 4/CST-4104 Artificial Intelligence"
+
+
+@pytest.mark.parametrize("week", [
+    "02 Tutorials", "03 Assignments", "02 Lectures", "04 Exercises", "02 Lab Practices",
+    "01 Lecture PPTs", "02 Lecture Slides", "01 Lecture PDFs", "00 General", "04 Quizzes",
+    "01 Reference Books", "02 Text Book", "01 TEACHING MATERIALS", "03 Lab Activities",
+    "02 Lecture Files", "01 Lecture Slide", "04 Tutorials & Assignments",
+])
+def test_section_dir_drops_type_only_names(week):
+    assert section_dir(week) is None
+
+
+@pytest.mark.parametrize("week", [
+    "05 Logic Simplification with Boolean Algebra and DeMorgan’s", "Week 03", "01 Week-1",
+    "02 Core Java - Lecture PPTs", "01 စကားပြေ", "03 Unit 3 Differences(on Point)", "07 Relations",
+])
+def test_section_dir_keeps_topics(week):
+    assert section_dir(week) == week
+
+
+@pytest.mark.parametrize("week,expected", [
+    ("02 Lab Practices", "Tutorials"), ("05 Lab Test", "Tests"), ("04 Lab Assignment", "Assignments"),
+    ("04 Tutorials & Assignments", None), ("02 Tutorials", "Tutorials"),
+    ("01 Lecture Slide", "Lectures"), ("01 Text Book and References", "Reference Books"),
+    ("07 Relations", None), ("04 Quizzes", "Tests"), ("04 Exercises", "Tutorials"),
+    ("03 Information System (Lectures)", "Lectures"), ("00 General", None),
+])
+def test_section_type(week, expected):
+    assert section_type(week) == expected
+
+
+def test_target_rel_layout():
+    assert target_rel(AI, "Tutorials", "02 Tutorials", [], "AI.pdf", 30) == \
+        AI + "/Tutorials/AI.pdf"
+    topic = "05 Logic Simplification with Boolean Algebra"
+    assert target_rel(AI, "Lectures", topic, [], "a.pdf", 30) == AI + "/Lectures/" + topic + "/a.pdf"
+    assert target_rel(AI, "Lectures", "00 General", ["Prolog Materials (SW, note)"], "rel.pl", 30) == \
+        AI + "/Lectures/Prolog Materials (SW, note)/rel.pl"
+    assert target_rel(AI, "Tutorials", "02 Tutorials", ["A", "B", "C"], "x.txt", 30) == \
+        AI + "/Tutorials/A - B - C/x.txt"
+
+
+def test_target_rel_respects_max_len():
+    week = "05 " + "Logic Simplification with Boolean Algebra " * 3
+    sub = ["Lecture Videos (Logic Simplification with Boolean Algebra and DeMorgan)"]
+    fname = "04 Lecture Videos (Boolean Algebra and Logic Simplification) " * 2 + ".zip"
+    out = target_rel(AI, "Lectures", week, sub, fname, 150)
+    assert 150 + 1 + len(out) <= 235
+    assert out.startswith(AI + "/Lectures/")
+    assert out.endswith(".zip")
