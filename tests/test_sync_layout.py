@@ -104,3 +104,25 @@ def test_collect_records_courses(tmp_path):
     assert (row["site"], row["id"], row["shortname"]) == ("archive", 7, course["shortname"])
     from uitlms.naming import course_folder
     assert row["folder"] == "LMS Archive/" + course_folder(course)
+
+
+def test_sync_adds_new_semester(tmp_path, monkeypatch):
+    import uitlms.sync as syncmod
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg.update(root=str(tmp_path / "UIT-LMS"), notify=False, semesters=[4], semesters_seen=[1, 2, 3, 4])
+    saved, logs, collected = [], [], []
+
+    class M:
+        def call(self, fn, **kw):
+            return [{"id": 1, "shortname": "CST-4104", "fullname": "CST-4104 AI"},
+                    {"id": 2, "shortname": "CST-5101", "fullname": "CST-5101 Compilers"}]
+
+    monkeypatch.setattr(syncmod, "connect", lambda site, log: (M(), {"userid": 7}))
+    monkeypatch.setattr(syncmod, "save_config", lambda c: saved.append(list(c["semesters"])))
+    monkeypatch.setattr(Syncer, "_collect", lambda self, m, site, courses, db: collected.extend(
+        c["shortname"] for c in courses) or [])
+    Syncer(cfg, log=logs.append).run(sites=["lms"])
+    assert cfg["semesters"] == [4, 5]
+    assert saved and saved[0] == [4, 5]
+    assert "CST-5101" in collected
+    assert any("New semester 5 found" in m for m in logs)

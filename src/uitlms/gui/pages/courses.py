@@ -4,7 +4,7 @@ import html
 import tkinter as tk
 
 from ...constants import SITES
-from ...naming import course_semester, semester_allowed
+from ...naming import course_semester, note_new_semesters, semester_allowed
 from ..table import Column, DataTable
 from ..widgets import Button, Card, Checkbox, TextInput
 
@@ -71,6 +71,12 @@ class CoursesPage(tk.Frame):
     # ---------------------------------------------------------------- data
     def set_courses(self, rows):
         self.app.state["courses"] = list(rows)
+        cfg = self.app.cfg
+        seen = list(cfg.get("semesters_seen") or [])
+        for sem in note_new_semesters(cfg, {course_semester(c) for _, c in rows}):
+            self.app.log(f"New semester {sem} found, added to sync.")
+        if cfg["semesters_seen"] != seen:
+            self.app.save_cfg()
         self._build_semesters(rows)
         self.paint()
 
@@ -121,6 +127,8 @@ class CoursesPage(tk.Frame):
     def save_semesters(self):
         chosen = [k for k, v in self.sem_vars.items() if v.get()]
         self.app.cfg["semesters"] = [] if len(chosen) == len(self.sem_vars) else chosen
+        shown = {k for k in self.sem_vars if isinstance(k, int)}
+        self.app.cfg["semesters_seen"] = sorted(set(self.app.cfg.get("semesters_seen") or []) | shown)
         self.app.save_cfg()
         self.paint()
 

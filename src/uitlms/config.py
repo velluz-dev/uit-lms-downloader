@@ -13,6 +13,8 @@ DEFAULT_CONFIG = {
     # Semesters to sync, e.g. [4, 5]. Empty list = all semesters.
     # "other" = courses whose code isn't CST/CT/CS-xxxx.
     "semesters": [],
+    # Semesters the app has seen; a new one is added to "semesters" automatically.
+    "semesters_seen": [],
     "max_file_mb": 300,        # ask before downloading any file bigger than this
     "ask_zip_mb": 30,          # ask before downloading zip/rar/7z bigger than this
     "notify": True,            # Windows notification when new files appear

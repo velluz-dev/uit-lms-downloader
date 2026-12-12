@@ -57,6 +57,19 @@ def semester_allowed(cfg: dict, sem) -> bool:
     return (sem in allowed) if sem is not None else ("other" in allowed)
 
 
+def note_new_semesters(cfg: dict, sems) -> list:
+    """Semesters never seen before. When the user picked certain semesters, new ones join
+    that choice, so a new semester is never skipped without them knowing. The first call
+    only records what exists, so semesters the user left unticked stay unticked."""
+    found = {s for s in sems if isinstance(s, int)}
+    seen = set(cfg.get("semesters_seen") or [])
+    new = sorted(found - seen) if seen else []
+    cfg["semesters_seen"] = sorted(seen | found)
+    if new and cfg.get("semesters"):
+        cfg["semesters"] = list(cfg["semesters"]) + [s for s in new if s not in cfg["semesters"]]
+    return new
+
+
 def course_folder(course: dict) -> str:
     short = (course.get("shortname") or "").strip()
     full = (course.get("fullname") or "").strip()

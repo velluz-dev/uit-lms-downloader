@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
+from .config import save_config
 from .db import open_db
 from .index_page import write_index
 from .layout import target_rel
@@ -19,6 +20,7 @@ from .naming import (
     course_dir,
     course_folder,
     course_semester,
+    note_new_semesters,
     fmt_size,
     fmt_time,
     safe_name,
@@ -442,6 +444,15 @@ class Syncer:
                 except Exception as e:
                     self.log(f"{SITES[site]['label']}: error: {e}")
                     continue
+                seen = list(self.cfg.get("semesters_seen") or [])
+                new = note_new_semesters(self.cfg, {course_semester(c) for c in courses})
+                for sem in new:
+                    self.log(f"New semester {sem} found, added to sync.")
+                if self.cfg["semesters_seen"] != seen:
+                    try:
+                        save_config(self.cfg)
+                    except OSError as e:
+                        self.log(f"Could not save settings: {e}")
                 excluded = set(map(str, self.cfg["excluded_courses"].get(site, [])))
                 n_all = len(courses)
                 courses = [c for c in courses if str(c["id"]) not in excluded

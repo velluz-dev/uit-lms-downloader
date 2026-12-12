@@ -78,6 +78,18 @@ def test_home_apply_renders_counts_and_rows(app):
     assert app.tabs._tabs["queue"][0].cget("text") == "Queue"
 
 
+
+def test_courses_new_semester_ticked(app):
+    app.cfg["semesters"] = [4]
+    app.cfg["semesters_seen"] = [4]
+    page = app.pages["courses"]
+    page.set_courses([("lms", {"id": 3, "shortname": "CST-4105", "fullname": "CST-4105 Java"}),
+                      ("lms", {"id": 9, "shortname": "CST-5101", "fullname": "CST-5101 Compilers"})])
+    app.win.update()
+    assert page.sem_vars[5].get() is True
+    assert 5 in app.cfg["semesters"]
+    assert not {r["id"]: r for r in page.table.rows}["lms:9"].get("muted")
+
 def test_courses_skipped_and_search(app):
     app.cfg["semesters"] = [1]
     app.cfg["excluded_courses"] = {"lms": ["2"], "archive": []}

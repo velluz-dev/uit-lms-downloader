@@ -1,6 +1,6 @@
 import pytest
 
-from uitlms.naming import course_dir, course_dir_name, safe_name, semester_dir
+from uitlms.naming import course_dir, course_dir_name, note_new_semesters, safe_name, semester_dir
 
 A = "LMS Archive/"
 REAL = [
@@ -135,3 +135,33 @@ def test_target_rel_respects_max_len():
     assert 150 + 1 + len(out) <= 235
     assert out.startswith(AI + "/Lectures/")
     assert out.endswith(".zip")
+
+
+def test_new_semester_added_to_selection():
+    cfg = {"semesters": [4], "semesters_seen": [1, 2, 3, 4]}
+    assert note_new_semesters(cfg, {4, 5}) == [5]
+    assert cfg["semesters"] == [4, 5]
+    assert 5 in cfg["semesters_seen"]
+
+
+def test_all_semesters_selection_unchanged():
+    cfg = {"semesters": [], "semesters_seen": [1, 2, 3, 4]}
+    assert note_new_semesters(cfg, {4, 5}) == [5]
+    assert cfg["semesters"] == []
+    assert sorted(cfg["semesters_seen"]) == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize("seen", [None, []])
+def test_first_run_marks_all_seen(seen):
+    cfg = {"semesters": [4]}
+    if seen is not None:
+        cfg["semesters_seen"] = seen
+    assert note_new_semesters(cfg, {3, 4, 5}) == []
+    assert sorted(cfg["semesters_seen"]) == [3, 4, 5]
+    assert cfg["semesters"] == [4]
+
+
+def test_unknown_semester_ignored():
+    cfg = {"semesters": [4], "semesters_seen": [4]}
+    assert note_new_semesters(cfg, {4, None, "other"}) == []
+    assert cfg["semesters"] == [4]
