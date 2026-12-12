@@ -165,6 +165,10 @@ How the parts fit together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Use this only for your own account and courses. It downloads at a normal pace, one file at a time.
 
+## License
+
+MIT License, © 2026 Hein Thu Aung. You may use, change and share this app freely, as long as the copyright notice and the [LICENSE](LICENSE) text stay with it. It comes with no warranty.
+
 ---
 
 UIT LMS Downloader 1.0.0 · Published by **Hein Thu Aung ()**, UIT Student.

@@ -114,7 +114,7 @@ class SettingsPage(tk.Frame):
         # ---- about
         about = section(3, 0, "About", colspan=2)
         self.about_card = self.cards[-1]
-        tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}",
+        tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}  ·  MIT License",
                  font=th.font("body"), bg=c["card"], fg=c["text"]).pack(anchor="w")
         tk.Label(about, text="Runs only on this PC. Talks only to lms.uit.edu.mm and "
                  "lms-archive.uit.edu.mm.", font=th.font("small"), bg=c["card"],
