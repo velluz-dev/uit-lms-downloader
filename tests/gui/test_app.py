@@ -41,3 +41,38 @@ def test_theme_switch_keeps_busy_state(app):
     assert home.btn_stop.enabled
     app.set_busy(False)
     assert app.pages["home"].btn_sync.enabled
+
+
+def _dash(now):
+    rec = dict(site="lms", category="Lectures", course="CST-4105 Java", week="Week 01",
+               rel_path="CST-4105 Java/Lectures/Week 01/a.pdf", size=10, time_created=now,
+               time_modified=now)
+    return {"week": {"Lectures": 3, "Tutorials": 1}, "semesters": {4},
+            "recent": [dict(rec, key="k1", filename="a.pdf", status="done"),
+                       dict(rec, key="k2", filename="b.pdf", status="pending", rel_path=None)],
+            "deadlines": [{"course": "CST-4105 Java", "name": "Assignment 1", "t": now + 86400,
+                           "url": "https://lms.uit.edu.mm/a", "kind": "Assignment"}],
+            "last": (now - 60, {"new": 2, "updated": 0}), "waiting": 48}
+
+
+def test_home_apply_renders_counts_and_rows(app):
+    import time
+    now = int(time.time())
+    app.apply_dashboard(_dash(now))
+    app.win.update()
+    home = app.pages["home"]
+    assert home.metric_vars["Lectures"].get() == "3"
+    assert home.metric_vars["Tests"].get() == "0"
+    assert len(home.recent.rows) == 2
+    assert home.recent.rows[1]["file"][1] == "Queued"
+    assert len(home.deadlines.rows) == 1
+    assert home.banner_var.get().startswith("48 files")
+    assert home.banner.winfo_manager() == "pack"
+    assert app.tabs._tabs["queue"][0].cget("text") == "Queue (48)"
+
+    app.apply_dashboard({"week": {}, "recent": [], "deadlines": [], "last": None, "waiting": 0,
+                         "semesters": set()})
+    app.win.update()
+    assert home.recent.rows == [] and home.deadlines.rows == []
+    assert home.banner.winfo_manager() == ""
+    assert app.tabs._tabs["queue"][0].cget("text") == "Queue"

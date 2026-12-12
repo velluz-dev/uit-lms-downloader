@@ -158,6 +158,31 @@ class Card(tk.Frame):
                        bw=self.theme.px(1))
 
 
+class FitLabel(tk.Label):
+    """One-line label that ends in "…" instead of growing past its space."""
+
+    def __init__(self, parent, theme: Theme, text="", font_role="body", color_key="text",
+                 bg_key="card"):
+        self.theme, self._role = theme, font_role
+        self._full = text
+        super().__init__(parent, text=text, font=theme.font(font_role), bg=theme.c[bg_key],
+                         fg=theme.c[color_key], anchor="w", width=1)
+        self.bind("<Configure>", lambda e: self._fit())
+
+    def set(self, text: str):
+        self._full = text
+        self._fit()
+
+    def get(self) -> str:
+        return self._full
+
+    def _fit(self):
+        w = self.winfo_width()
+        font = self.theme.font(self._role)
+        text = self._full if w <= 1 else ellipsize(self._full, lambda s: measure(self, font, s), w - 2)
+        self.configure(text=text)
+
+
 class EmptyState(tk.Frame):
     def __init__(self, parent, theme: Theme, icon, title, subtitle, bg_key="card"):
         bg = theme.c[bg_key]
