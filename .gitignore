@@ -1,0 +1,14 @@
+# build output
+build/
+dist/
+*.spec
+*.exe
+__pycache__/
+*.pyc
+
+# never commit personal data or downloads
+.uitlms/
+UIT-LMS/
+config.json
+*.dpapi
+*.log

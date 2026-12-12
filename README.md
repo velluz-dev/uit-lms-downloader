@@ -1,0 +1,150 @@
+# UIT LMS Downloader
+
+**Version 1.0.0 · Publisher: Hein Thu Aung (), UIT Student**
+
+A small desktop app that runs only on your laptop. It downloads your **lectures, assignments, tutorials and tests** from **lms.uit.edu.mm** (and **lms-archive.uit.edu.mm**), sorts them into folders, and sends a Windows notification when new ones are uploaded:
+
+```
+UIT-LMS/
+├── CST-4105 Java Programming/
+│   ├── Lectures/Week 01/java_intro.pdf
+│   ├── Tutorials/Week 01/tut1.pdf
+│   ├── Assignments/Week 02/Assignment 1 - Blood donation UI/assignment1.pdf
+│   ├── Tests/Week 05/midterm_2025.pdf
+│   ├── Reference Books/Week 01/deitel_java.pdf   ← only after you say yes
+│   └── Others/00 General/outline.pdf
+├── LMS Archive/            ← old semesters, same layout
+└── index.html              ← upload times, assignment due dates, quiz times, reference-book sources
+```
+
+## Setup (Windows, one time)
+
+1. Install Python 3.10 or newer from python.org. During setup, tick **"Add python.exe to PATH"**.
+2. Put this folder anywhere, for example `C:\Users\<you>\SCRAPE\uitlms`.
+3. Double-click **Build EXE.bat**. It takes about a minute and creates **UIT LMS Downloader.exe** in the same folder.
+4. Double-click **UIT LMS Downloader.exe**. You can move it anywhere, pin it to the taskbar, or right-click it → *Send to → Desktop (create shortcut)*. Once it's built, the .exe doesn't need Python.
+
+If you'd rather not build the .exe, **Start UIT LMS Downloader.bat** runs the same app straight from Python.
+
+Windows SmartScreen may warn that the .exe is "unrecognized", because you built it yourself and it isn't signed. Click *More info → Run anyway*.
+
+## Using it
+
+The app uses the **UIT logo colours** (teal and silver) and follows Windows' light or dark mode. You can change this under Settings → Appearance. It has four tabs:
+
+- **First start:** a login window opens. Enter your LMS username (the same one you use on lms.uit.edu.mm, e.g. `b12-yourname`) and password, keep **Remember password** ticked, and click **Log in**. To get old semesters, use **Accounts ▾ → LMS Archive: log in**.
+- **Home:**
+  - **Sync now** downloads everything new. The line next to it shows the file being downloaded.
+  - **Open in browser** opens the full index page, and **Open folder** opens your download folder.
+  - Cards show how many **Lectures / Tutorials / Assignments / Tests** were uploaded in the **last 7 days**. Click a card to filter.
+  - **Recent uploads**: double-click a file to open it. **View all uploads** opens the full list.
+  - **Upcoming deadlines**: assignments and quizzes, with red meaning due within 3 days. Double-click one to open it on the LMS.
+  - **Semester ▾** (top right) shows a single semester.
+  - **Show activity log** displays the details.
+- **Courses:** tick the **semesters** you want. The semester is the first digit of the course code: CST-**1**401 = Semester 1, CS-**1**024 = Semester 1, CST-**4**105 = Semester 4. Other codes (e.g. E-1101) count as **Other**. Unticked semesters are greyed out and skipped. Click a course's ☑ box to include or exclude just that course.
+- **Queue:** big zips, .exe files and reference books waiting for your OK, with where each came from. Select rows, click **Download** or **Skip**, then **Save & download**.
+- **Settings:**
+  - Accounts
+  - Download folder (default `Documents\UIT-LMS`)
+  - Automatic daily sync. This creates a Windows Task Scheduler task. If you move the .exe, click **Save schedule** again.
+  - Notifications, with **Send test notification**
+  - Size limits for asking
+  - Appearance
+  - About
+
+## How your password is protected
+
+- When you click **Log in**, the password goes **only** to `https://lms.uit.edu.mm/login/token.php`, the same login the official Moodle mobile app uses. The box clears right away.
+- Moodle returns a **token**, which is stored in **Windows Credential Manager** (*Windows Credentials → uitlms-downloader*).
+- **Remember password** (ticked by default) also saves the password, **encrypted with Windows DPAPI**, the same protection Edge and Chrome use for saved passwords:
+  - The encryption key is tied to **your Windows account on this PC**. Copied to another computer, or opened under another Windows user, the file can't be decrypted.
+  - It's kept at `%LOCALAPPDATA%\uitlms\password-lms.dpapi`, a local folder that's never synced to OneDrive or other PCs. The password never appears in plain text in any file, log or config.
+  - It's used only when the token expires, to log in again automatically so the daily auto-sync keeps working without you.
+  - If the LMS rejects it (for example after you change your password), the app **deletes it immediately** and asks you to log in again, so it never retries a wrong password and risks locking your account.
+  - Like browser-saved passwords, DPAPI doesn't protect against malware running as your own Windows user. For maximum safety, untick *Remember password*; you'll then have to type it again whenever the token expires.
+- **Log out of this site** deletes both the token and the remembered password.
+- The app never contacts anything except the two UIT LMS sites. Download links never include the token when they're saved or displayed.
+
+## How overlaps are handled
+
+| Situation | What happens |
+|---|---|
+| Same content already in your folder (any name, even a copy you downloaded by hand) | Not downloaded again. `index.html` shows "Duplicate: same as …" |
+| The same file is posted in two courses | Kept once. The second one is listed as a duplicate |
+| A teacher re-uploads a changed file | The new version replaces your copy. Marked "Updated by teacher" |
+| Nothing changed since the last sync | Not downloaded again (it checks the LMS's size and timestamp first) |
+| A file is bigger than 300 MB (e.g. lecture videos) | Asks you first (see below) |
+
+Duplicates are detected by content (SHA-256 hash), not by name.
+
+## Files it asks about before downloading
+
+These are **never** downloaded automatically:
+
+| File | Why |
+|---|---|
+| `.exe`, `.msi`, `.bat`, `.jar`, `.apk` and other program files | They can run code on your PC |
+| Reference books (names with *reference, textbook, book, ebook*) | Usually big, and you may already have them |
+| zip / rar / 7z bigger than **30 MB** (e.g. tutorial starter code, lecture-video zips) | Big downloads |
+| Any file bigger than **300 MB** | Big downloads |
+
+After a sync, the app switches to the **Queue** tab. It shows each file's **source** (course › week › LMS activity), upload time, size and why it's asking. Double-click a row to switch it between **Download / Skip / Ask later**, then click **Save & download**. The app remembers each choice, so it won't ask about the same file again. To change your mind later, open the **Queue** tab.
+
+With daily auto-sync, these files wait, and a notification tells you how many need your OK.
+
+## Notifications
+
+After each sync (including the daily auto-sync), Windows shows:
+
+- **Tutorials get their own notification**, e.g. *"New tutorial on UIT LMS (1) — CST-4105: tuto2.pdf"*.
+- A second notification summarizes the rest, e.g. *"1 lecture · 1 new assignment · 1 new test/quiz"*, plus how many files are waiting for your OK.
+
+If nothing appears, check *Windows Settings → System → Notifications* and make sure Focus / Do not disturb is off. Notifications appear under **Windows PowerShell** in that list.
+
+## Upload times
+
+- `index.html` lists, for every file, the time it was **uploaded** and **last changed** on the LMS. You can sort, search and filter by Lectures / Tutorials / Assignments.
+- Each downloaded file's **Date modified** in Explorer is set to its LMS upload time, so sorting by date in Explorer works too.
+- The **Assignments** table shows open and due dates, with **Due soon** highlighted when a deadline is less than 3 days away.
+- The **Tests & quizzes** table shows Moodle quiz open and close times and the time limit.
+- The **Reference books & links** table lists every web link teachers posted (reference books first), with the course and week it came from.
+
+## How files are sorted into Lectures / Assignments / Tutorials / Tests
+
+Files are sorted by keywords, checked against the file name first, then the activity name, then the week name:
+
+- **Assignments**: anything from an LMS assignment, plus names with *assignment, homework, hw, project*
+- **Tests**: *test, quiz, exam, midterm, mock, past paper, question paper*
+- **Tutorials**: *tutorial, tuto, tut, lab, exercise, practical, worksheet, practice*
+- **Reference Books**: *reference, textbook, book, ebook* (always asks first)
+- **Lectures**: *lecture, lec, chapter, ch, slide, notes, lesson, unit*, and anything inside a "Week/Topic" section
+- **Others**: everything else
+
+To change the keywords, edit `categories` in `%APPDATA%\uitlms\config.json`.
+
+## Files the app creates
+
+- `%APPDATA%\uitlms\config.json`: settings (no password, no token)
+- `%APPDATA%\uitlms\auto-sync.log`: what the daily task did
+- `UIT-LMS\.uitlms\state.db`: hidden database of what's been downloaded (deleting it makes the next sync re-check everything)
+- `UIT-LMS\.uitlms\sync-log.txt`: history of every sync
+
+## Command line (optional)
+
+```
+python uitlms.py           # open the window
+python uitlms.py --sync    # sync in the console using the saved login
+```
+
+## If login fails
+
+- **"Wrong LMS username or password"**: use the same login you use on the LMS website.
+- **"The LMS refused app logins"**: UIT has turned off the mobile-app login. On the LMS website, open *Profile → Preferences → Security keys*. If a *Moodle mobile web service* key is listed, copy it and use **Use token instead**.
+
+Use this only for your own account and courses. It downloads at a normal pace, one file at a time.
+
+---
+
+UIT LMS Downloader 1.0.0 · Published by **Hein Thu Aung ()**, UIT Student.
+
+The window theme is a UIT-teal recolour of [Sun Valley ttk theme](https://github.com/rdbende/Sun-Valley-ttk-theme) (MIT licence, see `uit_theme/LICENSE-sv-ttk.txt`).
