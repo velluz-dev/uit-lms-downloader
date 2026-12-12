@@ -67,6 +67,69 @@ def course_folder(course: dict) -> str:
     return safe_name(f"{short} - {full}", 80)
 
 
+_CODE_RE = re.compile(r"(?<![A-Za-z])(CST|CT|CS)\s*[-_ ]?\s*(\d{3,4})(?!\d)", re.I)
+# Section / year tags teachers add to course names: -D, -SEM-II-D, -Sec-D, 2026S2D ...
+_TAG_RE = re.compile(r"^(?:SEM[-_ ]?[IVX]+|Sec(?:tion)?|[A-D]|\d{4}S\d+[A-Z]?)(?:[-_ ]+|$)", re.I)
+OLD_COURSE_CAP = 80        # course_folder() cut names at this length
+_STOP_WORDS = {"and", "of", "the", "to", "for", "in", "with", "&"}
+
+
+def course_code(*texts):
+    """Normalised course code like 'CST-4104', or None."""
+    for t in texts:
+        m = _CODE_RE.search(t or "")
+        if m:
+            return f"{m.group(1).upper()}-{m.group(2)}"
+    return None
+
+
+def _name_segments(text: str, code):
+    text = (text or "").split("/")[-1].strip()
+    if len(text) == OLD_COURSE_CAP and " " in text:      # maybe cut by the old cap
+        head, last = text.rsplit(" ", 1)
+        if len(last) <= 2 or last.lower() in _STOP_WORDS:   # an obvious fragment
+            text = head
+    out = []
+    for seg in text.split(" - "):
+        seg = seg.strip()
+        if code:
+            seg = re.sub(r"^" + _CODE_RE.pattern + r"[-_ ]*", "", seg, flags=re.I)
+        prev = None
+        while prev != seg:
+            prev, seg = seg, _TAG_RE.sub("", seg, count=1)
+        seg = re.sub(r"\s+", " ", seg.replace("_", " ")).strip(" -")
+        if seg and not seg.isdigit():
+            out.append(seg)
+    return out
+
+
+def _cap_words(name: str, cap: int) -> str:
+    if len(name) > cap:
+        name = name[:cap + 1].rsplit(" ", 1)[0]
+    while name.count("(") > name.count(")"):            # don't leave "(Keystone" dangling
+        name = name[:name.rindex("(")].rstrip(" -")
+    return name
+
+
+def course_dir_name(*texts, cap=70) -> str:
+    """Short, stable course folder name, e.g. 'CST-4104 Artificial Intelligence'."""
+    code = course_code(*texts)
+    segs = [s for t in texts for s in _name_segments(t, code)]
+    name = max(segs, key=len) if segs else ""
+    full = f"{code} {name}".strip() if code else name
+    return safe_name(_cap_words(full, cap), cap + 10) if full else (code or "Course")
+
+
+def semester_dir(sem) -> str:
+    return f"Semester {sem}" if sem else "Other courses"
+
+
+def course_dir(*texts) -> str:
+    """'Semester 4/CST-4104 Artificial Intelligence' (folder under the download root)."""
+    last = [(t or "").split("/")[-1] for t in texts]
+    return f"{semester_dir(semester_of(*last))}/{course_dir_name(*texts)}"
+
+
 def week_folder(section: dict) -> str:
     num = int(section.get("section") or 0)
     name = html.unescape(section.get("name") or "").strip()
