@@ -130,3 +130,53 @@ def test_short_reason_drops_size():
     assert short_reason("reference book (23.0 MB)") == "Reference book"
     assert short_reason("program file") == "Program file"
     assert short_reason("") == ""
+
+
+def _all_widgets(w):
+    yield w
+    for ch in w.winfo_children():
+        yield from _all_widgets(ch)
+
+
+@pytest.mark.parametrize("dpi", [96.0, 192.0])
+def test_settings_buttons_not_clipped(host, tmp_path, monkeypatch, dpi):
+    from uitlms.gui.widgets import Button, _DropBase
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg["root"] = str(tmp_path / "UIT-LMS")
+    cfg["theme"] = "light"
+    monkeypatch.setattr(appmod, "load_config", lambda: cfg)
+    monkeypatch.setattr(appmod, "save_config", lambda c: None)
+    monkeypatch.setattr(appmod, "has_login", lambda s: False)
+    monkeypatch.setattr(appmod, "load_login",
+                        lambda s: {"username": "b12-heinthuaung-with-a-long-name"})
+    monkeypatch.setattr(appmod, "load_password", lambda s: ("u", "p"))
+    monkeypatch.setattr(host, "winfo_fpixels", lambda v: dpi)
+    a = appmod.App(autostart=False, root=host)
+    try:
+        a.refresh_accounts()
+        a.select_tab("settings")
+        host.deiconify()
+        host.geometry(f"{a.theme.px(1000)}x{a.theme.px(700)}")
+        for _ in range(5):
+            host.update()
+        found = [w for w in _all_widgets(a.frame) if isinstance(w, (Button, _DropBase))
+                 and w.winfo_ismapped()]
+        assert len(found) >= 8
+        for w in found:
+            assert w.winfo_width() >= w.winfo_reqwidth(), getattr(w, "text", w)
+            assert w.winfo_rootx() + w.winfo_width() <= host.winfo_rootx() + host.winfo_width()
+    finally:
+        host.withdraw()
+        a.close()
+
+
+def test_login_dialog_validates_empty(app):
+    from uitlms.gui.login import LoginDialog
+    dlg = LoginDialog(app, "lms")
+    try:
+        dlg.user_var.set("")
+        dlg.go()
+        assert dlg.err_var.get() == "Enter your username and password."
+        assert dlg.btn_go.enabled
+    finally:
+        dlg.destroy()

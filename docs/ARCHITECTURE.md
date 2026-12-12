@@ -38,7 +38,7 @@ flowchart TD
 | Layer | Modules | What they do |
 |---|---|---|
 | Entry | `main.py`, `cli.py`, `__main__.py` | Parse `--sync` / `--auto`, otherwise open the window |
-| Interface | `gui/app.py`, `gui/dashboard.py` | Tkinter window; dashboard queries and date formatting |
+| Interface | `gui/app.py`, `gui/pages/`, `gui/login.py`, `gui/table.py`, `gui/widgets.py`, `gui/theme.py`, `gui/dashboard.py` | Tkinter window: `App` (state, threads, actions), one class per tab, hand-drawn components and data table, design tokens and DPI scaling, dashboard queries |
 | Application | `sync.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, approval queue, daily task, toasts, `index.html` |
 | Integration | `moodle.py`, `credentials.py` | HTTPS calls to Moodle; tokens in the OS keychain; DPAPI-encrypted password |
 | Storage | `db.py`, `config.py` | SQLite state per download folder; settings in `%APPDATA%\uitlms\config.json` |
@@ -102,5 +102,8 @@ source checkout and inside the one-file `.exe`. The daily scheduled task runs th
 
 `python -m pytest` runs the tests in `tests/`: naming and category rules, notification
 text, the index page, the approval queue round trip, and a check that the assets are
-where the app expects them. The window and live Moodle calls aren't covered yet.
+where the app expects them. `tests/gui/` builds the real window against a temporary
+folder: every tab, theme switching during a sync, the queue choices, course filters, the
+login form, and a check that no button is cut off at 100% and 200% scaling. Live Moodle
+calls aren't covered.
 To test against a fake server, set `UITLMS_URL_LMS` / `UITLMS_URL_ARCHIVE`.

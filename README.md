@@ -30,7 +30,7 @@ Windows SmartScreen may warn that the .exe is "unrecognized", because you built 
 
 ## Using it
 
-The app uses the **UIT logo colours** (teal and silver) and follows Windows' light or dark mode. You can change this under Settings → Appearance. It has four tabs:
+The app uses the **UIT logo colours** (teal on calm slate and white), stays sharp at any Windows display scaling, and follows Windows' light or dark mode. You can change this under Settings → Appearance. It has four tabs:
 
 - **First start:** a login window opens. Enter your LMS username (the same one you use on lms.uit.edu.mm, e.g. `b12-yourname`) and password, keep **Remember password** ticked, and click **Log in**. To get old semesters, use **Accounts ▾ → LMS Archive: log in**.
 - **Home:**
@@ -168,5 +168,3 @@ Use this only for your own account and courses. It downloads at a normal pace, o
 ---
 
 UIT LMS Downloader 1.0.0 · Published by **Hein Thu Aung ()**, UIT Student.
-
-The window theme is a UIT-teal recolour of [Sun Valley ttk theme](https://github.com/rdbende/Sun-Valley-ttk-theme) (MIT licence, see `src/uitlms/assets/uit_theme/LICENSE-sv-ttk.txt`).

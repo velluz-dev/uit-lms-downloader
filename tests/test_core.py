@@ -56,6 +56,5 @@ def test_pending_decisions_round_trip(tmp_path):
 
 
 def test_bundled_assets_and_launcher_exist():
-    assert (resource_dir() / "uit_theme" / "sv.tcl").is_file()
     assert (resource_dir() / "app_icon.png").is_file()
     assert LAUNCHER.is_file()

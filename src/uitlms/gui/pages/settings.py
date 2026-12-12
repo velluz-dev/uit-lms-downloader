@@ -1,12 +1,159 @@
-"""Settings tab (placeholder until the full page lands)."""
+"""Settings tab: two-column grid of cards plus an About card."""
 
 import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog
+
+from ...constants import APP_NAME, APP_VERSION, PUBLISHER, PUBLISHER_ROLE, SITES
+from ..widgets import Button, Card, Checkbox, Dropdown, FitLabel, TextInput
+
+THEMES = {"system": "Same as Windows", "light": "Light", "dark": "Dark"}
 
 
 class SettingsPage(tk.Frame):
     def __init__(self, parent, app):
-        super().__init__(parent, bg=app.theme.c["bg"])
-        self.app = app
+        self.app, th = app, app.theme
+        c, cfg = th.c, app.cfg
+        super().__init__(parent, bg=c["bg"])
+        self.columnconfigure(0, weight=1, uniform="s")
+        self.columnconfigure(1, weight=1, uniform="s")
+        gap = th.px(14)
 
+        def section(r, col, title, colspan=1):
+            card = Card(self, th, padding=(22, 18))
+            card.grid(row=r, column=col, columnspan=colspan, sticky="nsew",
+                      padx=(0 if col == 0 else gap // 2, 0 if col + colspan == 2 else gap // 2),
+                      pady=(0, gap))
+            tk.Label(card.body, text=title, font=th.font("h2"), bg=c["card"], fg=c["text"]).pack(
+                anchor="w", pady=(0, th.px(12)))
+            return card.body
+
+        def row(parent, pady=0):
+            f = tk.Frame(parent, bg=c["card"])
+            f.pack(fill="x", pady=pady)
+            return f
+
+        # ---- accounts
+        acc = section(0, 0, "Accounts")
+        self.acc_rows = {}
+        for s in SITES:
+            r = row(acc, (0, th.px(8)))
+            r.columnconfigure(1, weight=1)
+            tk.Label(r, text=SITES[s]["label"], font=th.font("body_sb"), bg=c["card"],
+                     fg=c["text"], width=12, anchor="w").grid(row=0, column=0, sticky="w")
+            status = FitLabel(r, th, "", font_role="small", color_key="muted")
+            status.grid(row=0, column=1, sticky="we", padx=(th.px(6), th.px(12)))
+            btn = Button(r, th, "Log in", min_width=88)
+            btn.grid(row=0, column=2, sticky="e")
+            self.acc_rows[s] = (status, btn)
+
+        # ---- download folder
+        fold = section(0, 1, "Download folder")
+        self.root_var = tk.StringVar(value=cfg["root"])
+        TextInput(fold, th, self.root_var, icon="folder").pack(fill="x")
+        fb = row(fold, (th.px(10), 0))
+        Button(fb, th, "Change…", self.browse).pack(side="left")
+        Button(fb, th, "Open", lambda: app.open_path(app.root_dir())).pack(side="left",
+                                                                           padx=(th.px(8), 0))
+
+        # ---- automatic sync
+        auto = section(1, 0, "Automatic sync")
+        self.auto_var = tk.BooleanVar(value=cfg.get("auto_sync", False))
+        self.time_var = tk.StringVar(value=cfg.get("auto_time", "20:00"))
+        ar = row(auto)
+        Checkbox(ar, th, "Sync every day at", self.auto_var).pack(side="left")
+        TextInput(ar, th, self.time_var, width_chars=6).pack(side="left", padx=(th.px(10), th.px(8)))
+        tk.Label(ar, text="24-hour", font=th.font("small"), bg=c["card"], fg=c["muted"]).pack(
+            side="left")
+        Button(auto, th, "Save schedule",
+               lambda: app.apply_schedule(bool(self.auto_var.get()), self.time_var.get())).pack(
+            anchor="w", pady=(th.px(12), 0))
+
+        # ---- notifications
+        note = section(1, 1, "Notifications")
+        self.notify_var = tk.BooleanVar(value=cfg.get("notify", True))
+        Checkbox(note, th, "Notify me about new lectures, tutorials, assignments and tests",
+                 self.notify_var, command=self._save).pack(anchor="w")
+        Button(note, th, "Send test notification", app.test_notification).pack(
+            anchor="w", pady=(th.px(12), 0))
+
+        # ---- size limits
+        ask = section(2, 0, "Ask before downloading")
+        self.zip_var = tk.StringVar(value=f'{cfg.get("ask_zip_mb", 30):g}')
+        self.big_var = tk.StringVar(value=f'{cfg.get("max_file_mb", 300):g}')
+        grid = row(ask)
+        for i, (label, var) in enumerate((("Zip / rar files bigger than", self.zip_var),
+                                          ("Any file bigger than", self.big_var))):
+            tk.Label(grid, text=label, font=th.font("body"), bg=c["card"], fg=c["text"]).grid(
+                row=i, column=0, sticky="w", pady=(0 if i == 0 else th.px(8), 0))
+            ti = TextInput(grid, th, var, width_chars=6)
+            ti.grid(row=i, column=1, padx=(th.px(12), th.px(8)), pady=(0 if i == 0 else th.px(8), 0))
+            ti.entry.bind("<FocusOut>", lambda e: self._save(), add="+")
+            ti.entry.bind("<Return>", lambda e: self._save(), add="+")
+            tk.Label(grid, text="MB", font=th.font("body"), bg=c["card"], fg=c["muted"]).grid(
+                row=i, column=2, sticky="w", pady=(0 if i == 0 else th.px(8), 0))
+        tk.Label(ask, text="Program files (.exe, .msi, .bat…) and reference books always ask.",
+                 font=th.font("small"), bg=c["card"], fg=c["muted"]).pack(anchor="w",
+                                                                          pady=(th.px(10), 0))
+
+        # ---- appearance
+        look = section(2, 1, "Appearance")
+        self.theme_var = tk.StringVar(value=THEMES.get(cfg.get("theme", "system"),
+                                                       "Same as Windows"))
+        Dropdown(look, th, self.theme_var, list(THEMES.values()), command=self._theme,
+                 width_chars=16, bg_key="card").pack(anchor="w")
+        tk.Label(look, text="Light and dark both use the UIT teal accent.", font=th.font("small"),
+                 bg=c["card"], fg=c["muted"]).pack(anchor="w", pady=(th.px(10), 0))
+
+        # ---- about
+        about = section(3, 0, "About", colspan=2)
+        tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}",
+                 font=th.font("body"), bg=c["card"], fg=c["text"]).pack(anchor="w")
+        tk.Label(about, text="Runs only on this PC. Talks only to lms.uit.edu.mm and "
+                 "lms-archive.uit.edu.mm.", font=th.font("small"), bg=c["card"],
+                 fg=c["muted"]).pack(anchor="w", pady=(th.px(3), 0))
+        self.refresh_accounts()
+
+    # ---------------------------------------------------------------- app hooks
     def refresh_accounts(self):
-        pass
+        for s, (status, btn) in self.acc_rows.items():
+            text, logged_in = self.app.login_status(s)
+            status.set(text)
+            if logged_in:
+                btn.set_text("Log out")
+                btn.command = lambda s=s: self.app.logout(s)
+            else:
+                btn.set_text("Log in")
+                btn.command = lambda s=s: self.app.open_login(s)
+
+    def apply_busy(self, on):
+        for _, btn in self.acc_rows.values():
+            btn.set_enabled(not on)
+
+    def commit(self):
+        cfg = self.app.cfg
+        cfg["notify"] = bool(self.notify_var.get())
+        for key, var in (("ask_zip_mb", self.zip_var), ("max_file_mb", self.big_var)):
+            try:
+                cfg[key] = max(0.0, float(var.get()))
+            except ValueError:
+                pass
+        cfg["root"] = self.root_var.get().strip() or cfg["root"]
+
+    # ---------------------------------------------------------------- actions
+    def _save(self):
+        self.commit()
+        self.app.save_cfg()
+
+    def browse(self):
+        d = filedialog.askdirectory(initialdir=self.root_var.get() or str(Path.home()),
+                                    parent=self.app.win)
+        if d:
+            self.root_var.set(str(Path(d)))
+            self._save()
+            self.app.refresh_dashboard()
+            self.app.reload_waiting()
+
+    def _theme(self):
+        pref = {v: k for k, v in THEMES.items()}[self.theme_var.get()]
+        self.app.win.after_idle(lambda: self.app.set_theme(pref))
