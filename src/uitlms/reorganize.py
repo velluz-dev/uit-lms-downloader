@@ -16,7 +16,9 @@ from .classify import Decision, apply_majority, classify
 from .constants import SITES, STATE_DIR
 from .db import open_db, stable_course_dir
 from .layout import target_rel
+from .layout import section_dir
 from .naming import fmt_time, unique_path
+from .naming import prune_empty as _prune
 from .reader import read_doc
 
 MAX_PATH_LEN = 235
@@ -69,13 +71,15 @@ def needs_reorganize(root: Path, cfg: dict) -> int:
         db.close()
 
 
-def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=False) -> list:
-    """only_old: just the files still in the old layout (resuming a stopped or partly
-    blocked move)."""
+def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True) -> list:
+    """only_old (default): just the files still in the old layout. only_old=False also
+    re-plans files already in the new layout, keeping their Moodle folders."""
     root = Path(root)
     cmap = _course_map(db)
     manual = {(r["site"], r["key"]): r["category"] for r in db.execute(
         "SELECT site, key, category FROM sorting WHERE source='you'")}
+    saved_sub = {(r["site"], r["key"]): r["sub"] for r in db.execute(
+        "SELECT site, key, sub FROM sorting WHERE sub IS NOT NULL")}
     rows = [r for r in db.execute(
         "SELECT site, key, course, week, module, filename, rel_path FROM files "
         "WHERE rel_path IS NOT NULL") if (root / r["rel_path"]).exists()
@@ -89,7 +93,12 @@ def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=False) ->
         # site, not from r["course"], which a stopped run may already have renamed.
         site_dir = SITES.get(r["site"], {}).get("folder") or ""
         skip = len([x for x in site_dir.split("/") if x]) + 3
-        sub = parts[skip:-1] if len(parts) > skip + 1 else []
+        if in_new_layout(r["rel_path"]):     # Semester/Course/Type/[topic]/[Moodle folders]/file
+            got = saved_sub.get((r["site"], r["key"]))
+            skip = 3 + (1 if section_dir(r["week"] or "") else 0)
+            sub = json.loads(got) if got else parts[skip:-1]
+        else:
+            sub = parts[skip:-1] if len(parts) > skip + 1 else []
         if (r["site"], r["key"]) in manual:
             d = Decision(manual[(r["site"], r["key"])], "you", True)
         else:
@@ -108,16 +117,6 @@ def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=False) ->
         moves.append(Move(r["site"], r["key"], r["rel_path"], new_rel, new_course, d.category,
                           d.source, d.sure, sub))
     return moves
-
-
-def _prune(root: Path, folder: Path):
-    """Remove folder and its parents while they are empty (never the root or state dir)."""
-    while folder != root and root in folder.parents and folder.name != STATE_DIR:
-        try:
-            folder.rmdir()                   # fails if anything is left inside
-        except OSError:
-            return
-        folder = folder.parent
 
 
 def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
@@ -140,6 +139,7 @@ def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
                     _move(src, dst)
                 except OSError as e:
                     counts["skipped"] += 1
+                    _prune(root, dst.parent)             # don't leave empty new folders
                     log(f"  ! couldn't move (is it open?): {m.old_rel} ({e})")
                     if progress:
                         progress(i, len(moves))
@@ -152,16 +152,24 @@ def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
                     db.execute("UPDATE files SET dup_of=? WHERE dup_of=?", (rel, m.old_rel))
                     db.execute("UPDATE OR REPLACE local_hashes SET rel_path=? WHERE rel_path=?",
                                (rel, m.old_rel))
-                db.execute("INSERT OR REPLACE INTO sorting(site, key, category, source, sure, sub) "
-                           "VALUES(?,?,?,?,?,?)", (m.site, m.key, m.category, m.source, int(m.sure),
-                                                   json.dumps(list(m.sub), ensure_ascii=False)))
+                db.execute("INSERT OR REPLACE INTO sorting(site, key, category, source, sure, sha256, sub) "
+                           "VALUES(?,?,?,?,?,(SELECT sha256 FROM files WHERE site=? AND key=?),?)",
+                           (m.site, m.key, m.category, m.source, int(m.sure), m.site, m.key,
+                            json.dumps(list(m.sub), ensure_ascii=False)))
                 db.commit()
             except Exception as e:           # keep disk and database in step
                 db.rollback()
-                if rel != m.old_rel:
-                    _move(root / rel, src)
                 counts["failed"] += 1
                 log(f"  ! failed: {m.old_rel} ({e})")
+                if rel != m.old_rel:
+                    try:
+                        _move(root / rel, src)
+                        _prune(root, (root / rel).parent)
+                    except OSError as e2:        # can't undo: say where the file is now
+                        log(f"  ! {m.old_rel} is now at {rel} ({e2})")
+                        logf.write(f"{m.old_rel} -> {rel}   (database not updated)\n")
+                if progress:
+                    progress(i, len(moves))
                 continue
             if rel != m.old_rel:
                 counts["moved"] += 1

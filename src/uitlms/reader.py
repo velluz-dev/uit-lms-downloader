@@ -58,10 +58,31 @@ def _xml_texts(data: bytes, tag: str, para: str) -> list:
     return out
 
 
+def _slide_order(z, names: list) -> list:
+    """Slides in the order presentation.xml lists them (a reordered deck's file numbers
+    don't match what is shown); file-number order if that can't be read."""
+    try:
+        pres = ElementTree.fromstring(z.read("ppt/presentation.xml"))
+        rels = ElementTree.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
+    except (KeyError, ElementTree.ParseError):
+        return names
+    target = {}
+    for r in rels.iter():
+        t = r.get("Target") or ""
+        if r.get("Id") and t:
+            target[r.get("Id")] = t.lstrip("/") if t.startswith("/") else "ppt/" + t
+    ids = [next((v for k, v in e.attrib.items() if k.endswith("}id")), None)
+           for e in pres.iter() if e.tag.endswith("sldId")]
+    have = set(names)
+    ordered = [target[i] for i in ids if i in target and target[i] in have]
+    return ordered + [n for n in names if n not in ordered] if ordered else names
+
+
 def _pptx(path: Path, max_chars: int) -> Doc:
     with zipfile.ZipFile(path) as z:
         names = [n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
         names.sort(key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+        names = _slide_order(z, names)
         lines = []
         for n in names[:SLIDES]:
             lines += _xml_texts(z.read(n), "t", "p")

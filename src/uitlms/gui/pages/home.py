@@ -274,6 +274,8 @@ class HomePage(tk.Frame):
             return
         if int(self.app.cfg.get("layout") or 1) < 2:
             items = [("Reorganize your folder first", None)]
+        elif self.app.state["busy"]:
+            items = [("Wait until the sync finishes", None)]
         else:
             items = [(t, (lambda t=t: self.app.set_type(r["site"], r["key"], t)), t == r["category"])
                      for t in TYPES]

@@ -144,3 +144,30 @@ def test_collect_uses_stored_course_folder(tmp_path):
     course = {"id": 3, "shortname": "CST-2602", "fullname": "CST-2602 Myanmar Literature and Language (Social Communication)"}
     items = s._collect(M(), "lms", [course], db)
     assert items and items[0]["course"] == "Semester 2/CST-2602 Myanmar Literature and Language"
+
+
+def _docx(title):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                   f"<w:body><w:p><w:r><w:t>{title}</w:t></w:r></w:p></w:body></w:document>")
+    return buf.getvalue()
+
+
+def test_update_that_changes_type_cleans_up(tmp_path):
+    s, db, tmpdir = make(tmp_path, 2)
+    it = dict(key="mod:4:/handout.docx", filename="handout.docx", module="handout", week="07 Relations")
+    s._process(FakeMoodle(_docx("Relations handout")), db, item(NEW_COURSE, **it), tmpdir)
+    old = db.execute("SELECT rel_path FROM files").fetchone()[0]
+    assert old == NEW_COURSE + "/Others/07 Relations/handout.docx"
+    db.execute("INSERT INTO files(site, key, course, category, status, dup_of) "
+               "VALUES('archive', 'mod:5:/copy.docx', ?, 'Others', 'duplicate', ?)", (NEW_COURSE, old))
+    db.commit()
+    s._process(FakeMoodle(_docx("Tutorial 3")), db, item(NEW_COURSE, tm=1765600000, size=9, **it), tmpdir)
+    new = NEW_COURSE + "/Tutorials/07 Relations/handout.docx"
+    assert (s.root / new).exists()
+    assert not (s.root / NEW_COURSE / "Others").exists()          # emptied folder removed
+    assert db.execute("SELECT dup_of FROM files WHERE key='mod:5:/copy.docx'").fetchone()[0] == new

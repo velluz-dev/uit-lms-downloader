@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .constants import CATEGORY_ORDER
+from .constants import CATEGORY_ORDER, STATE_DIR
 
 
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(1, 10)],
@@ -55,6 +55,16 @@ def semester_allowed(cfg: dict, sem) -> bool:
     if not allowed:
         return True
     return (sem in allowed) if sem is not None else ("other" in allowed)
+
+
+def prune_empty(root: Path, folder: Path):
+    """Remove folder and its parents while they are empty (never the root or state dir)."""
+    while folder != root and root in folder.parents and folder.name != STATE_DIR:
+        try:
+            folder.rmdir()                   # fails if anything is left inside
+        except OSError:
+            return
+        folder = folder.parent
 
 
 def note_new_semesters(cfg: dict, site: str, sems) -> list:

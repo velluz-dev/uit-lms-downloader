@@ -171,3 +171,76 @@ def test_course_folder_chosen_once_per_code(world):
     from uitlms.naming import course_dir
     assert stable_course_dir(db, "E-1101", "English") == course_dir("E-1101", "English")     # no code: not stored
     assert db.execute("SELECT COUNT(*) FROM course_dirs").fetchone()[0] == 1   # only CST-2602
+
+
+class _FailingDB:
+    """Wraps the state DB; the per-file update for one key fails like a locked database."""
+
+    def __init__(self, db, key):
+        self.db, self.key = db, key
+
+    def execute(self, sql, params=()):
+        if sql.startswith("UPDATE files SET rel_path") and self.key in params:
+            import sqlite3
+            raise sqlite3.OperationalError("database is locked")
+        return self.db.execute(sql, params)
+
+    def __getattr__(self, name):
+        return getattr(self.db, name)
+
+
+def test_db_failure_moves_file_back(world):
+    root, db, cfg, _ = world
+    old = f"{AI_OLD}/Lectures/02 Tutorials/AI.pdf"
+    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), reorg.plan_moves(root, db, cfg),
+                               log=lambda m: None)
+    assert counts["failed"] == 1 and counts["moved"] == 3
+    assert (root / old).exists()
+    assert db.execute("SELECT rel_path FROM files WHERE key='mod:1:/AI.pdf'").fetchone()[0] == old
+    assert not (root / AI_NEW / "Tutorials").exists()               # no empty folder left
+
+
+def test_failed_move_back_is_logged_not_raised(world, monkeypatch):
+    root, db, cfg, _ = world
+    real = reorg._move
+
+    def fake(src, dst):
+        if dst.name == "AI.pdf" and dst.parent.name == "02 Tutorials":
+            raise PermissionError("locked by antivirus")       # the move back fails too
+        real(src, dst)
+    monkeypatch.setattr(reorg, "_move", fake)
+    logs = []
+    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), reorg.plan_moves(root, db, cfg),
+                               log=logs.append)
+    assert counts["failed"] == 1 and counts["moved"] == 3
+    new = f"{AI_NEW}/Tutorials/AI.pdf"
+    assert (root / new).exists()
+    assert any(new in m for m in logs)
+    assert new in (root / ".uitlms" / "reorganize-log.txt").read_text(encoding="utf-8")
+    assert db.execute("SELECT course FROM assignments").fetchone()[0] == AI_NEW   # finished the run
+
+
+def test_locked_file_leaves_no_empty_folders(world, monkeypatch):
+    root, db, cfg, _ = world
+    real = reorg._move
+    monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
+                        if s.name == "AI.pdf" else real(s, d))
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    assert not (root / AI_NEW / "Tutorials").exists()
+
+
+def test_replanning_moved_files_changes_nothing(world):
+    root, db, cfg, _ = world
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    assert reorg.plan_moves(root, db, cfg) == []                    # default: only old-layout files
+    again = by_key(reorg.plan_moves(root, db, cfg, only_old=False))
+    assert again["mod:2:/color.pl"].sub == ["Prolog Materials (SW, note)"]
+    assert all(m.new_rel == m.old_rel for m in again.values())
+
+
+def test_sorting_keeps_content_hash(world):
+    root, db, cfg, _ = world
+    db.execute("UPDATE files SET sha256='abc' WHERE key='mod:1:/AI.pdf'")
+    db.commit()
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    assert db.execute("SELECT sha256 FROM sorting WHERE key='mod:1:/AI.pdf'").fetchone()[0] == "abc"

@@ -20,6 +20,7 @@ from .naming import (
     course_folder,
     course_semester,
     note_new_semesters,
+    prune_empty,
     fmt_size,
     fmt_time,
     safe_name,
@@ -308,7 +309,9 @@ class Syncer:
                     want = unique_path(want)
                     want.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(old, want)
+                    prune_empty(self.root, old.parent)
                     old, rel = want, want.relative_to(self.root).as_posix()
+                    db.execute("UPDATE files SET dup_of=? WHERE dup_of=?", (rel, row["rel_path"]))
                 self._remember(db, it, d, digest)
             self._touch(old, it)
             if self.hash_index.get(row["sha256"]) == row["rel_path"]:

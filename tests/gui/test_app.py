@@ -425,3 +425,66 @@ def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
     assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
     assert "3 files" in home.layout_var.get()
     assert moved == []
+
+
+def test_type_menu_waits_while_busy(app, monkeypatch):
+    import time
+    import uitlms.gui.pages.home as homemod
+    app.cfg["layout"] = 2
+    app.apply_dashboard(_dash(int(time.time())))
+    shown = []
+    monkeypatch.setattr(homemod, "popup_menu", lambda anchor, th, items, x, y: shown.append(items))
+    app.state["busy"] = True
+    app.pages["home"].type_menu(0, 10, 10)
+    assert [it[:2] for it in shown[-1]] == [("Wait until the sync finishes", None)]
+    app.state["busy"] = False
+
+
+def _one_file(app):
+    from uitlms.db import open_db
+    root = app.root_dir()
+    course = "Semester 4/CST-4104 Artificial Intelligence"
+    old = f"{course}/Lectures/AI.pdf"
+    (root / old).parent.mkdir(parents=True)
+    (root / old).write_bytes(b"ai")
+    db = open_db(root)
+    db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path, status,"
+               " sha256) VALUES('lms','k1',?,'Lectures','02 Tutorials','AI Note','AI.pdf',?,'new','h')",
+               (course, old))
+    db.commit()
+    db.close()
+    return root, course, old
+
+
+def test_set_type_refuses_while_busy(app):
+    root, course, old = _one_file(app)
+    app.state["busy"] = True
+    app.set_type("lms", "k1", "Tutorials")
+    _pump_until(app, lambda: False, seconds=0.3)
+    app.state["busy"] = False
+    assert (root / old).exists()
+
+
+def test_set_type_db_failure_moves_file_back(app, monkeypatch):
+    import sqlite3
+    root, course, old = _one_file(app)
+    real = appmod.open_db
+
+    class Locked:
+        def __init__(self, db):
+            self.db = db
+
+        def execute(self, sql, params=()):
+            if sql.startswith("INSERT OR REPLACE INTO sorting"):
+                raise sqlite3.OperationalError("database is locked")
+            return self.db.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+    monkeypatch.setattr(appmod, "open_db", lambda r: Locked(real(r)))
+    errors = []
+    monkeypatch.setattr(appmod.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    app.set_type("lms", "k1", "Tutorials")
+    assert _pump_until(app, lambda: errors)
+    assert (root / old).exists()
+    assert not (root / course / "Tutorials").exists()

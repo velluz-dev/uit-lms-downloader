@@ -72,6 +72,16 @@ def _full_kind(text: str):
     return None
 
 
+def _title_kind(line: str):
+    """Type named by a title line. A line that starts with a lecture word is a lecture
+    ("Lecture 4: Assignment Operators"); otherwise test and assignment words win, because
+    real test papers say "Tutorial-II (Mid-Term)" or "Listening Practice Test"."""
+    t = line.strip().lower()
+    if any(m.start() == 0 for r in _FULL_RES["Lectures"] for m in [r.search(t)] if m):
+        return "Lectures"
+    return _full_kind(t)
+
+
 def short_form(filename: str):
     """Type from a file name's words and short codes (T1, Lab3, HW2, Q1, Lec5), or None."""
     stem = Path(filename).stem.lower()
@@ -103,7 +113,7 @@ def _from_content(doc):
         return "Reference Books"
     for line in doc.text.splitlines()[:TITLE_LINES]:
         if len(line) <= TITLE_MAX:
-            cat = _full_kind(line)
+            cat = _title_kind(line)
             if cat:
                 return cat
     return None

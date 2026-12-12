@@ -72,7 +72,13 @@ def load_config() -> dict:
 def save_config(cfg: dict) -> None:
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        os.replace(tmp, p)               # never leaves a half-written config.json
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def site_url(site: str) -> str:

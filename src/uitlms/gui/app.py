@@ -539,6 +539,9 @@ class App:
 
     def set_type(self, site, key, category):
         """Move one file to another type folder and remember the student's choice."""
+        if self.state["busy"]:
+            self.log("Wait until the sync finishes, then try again.")
+            return
         root = self.root_dir()
 
         def work():
@@ -558,15 +561,28 @@ class App:
                 if want != old:
                     want = unique_path(want)
                     want.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(old, want)
+                    try:
+                        os.replace(old, want)
+                    except OSError:
+                        _prune(root, want.parent)
+                        raise
                     rel = want.relative_to(root).as_posix()
-                db.execute("UPDATE files SET rel_path=?, category=? WHERE site=? AND key=?",
-                           (rel, category, site, key))
-                db.execute("UPDATE files SET dup_of=? WHERE dup_of=?", (rel, r["rel_path"]))
-                db.execute("INSERT OR REPLACE INTO sorting VALUES(?,?,?,?,?,?,?)",
-                           (site, key, category, "you", 1, r["sha256"],
-                            json.dumps(sub, ensure_ascii=False)))
-                db.commit()
+                try:
+                    db.execute("UPDATE files SET rel_path=?, category=? WHERE site=? AND key=?",
+                               (rel, category, site, key))
+                    db.execute("UPDATE files SET dup_of=? WHERE dup_of=?", (rel, r["rel_path"]))
+                    db.execute("UPDATE OR REPLACE local_hashes SET rel_path=? WHERE rel_path=?",
+                               (rel, r["rel_path"]))
+                    db.execute("INSERT OR REPLACE INTO sorting VALUES(?,?,?,?,?,?,?)",
+                               (site, key, category, "you", 1, r["sha256"],
+                                json.dumps(sub, ensure_ascii=False)))
+                    db.commit()
+                except Exception:            # keep disk and database in step
+                    db.rollback()
+                    if rel != r["rel_path"]:
+                        os.replace(root / rel, old)
+                        _prune(root, (root / rel).parent)
+                    raise
                 write_index(root, db)
                 if rel != r["rel_path"]:
                     _prune(root, old.parent)

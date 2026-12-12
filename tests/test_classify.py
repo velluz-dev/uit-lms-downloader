@@ -117,3 +117,15 @@ def test_majority():
     assert tie[2] == unsure
     one = apply_majority([("s", tut), ("s", unsure)])
     assert one[1] == unsure                                   # a single sibling isn't a majority
+
+
+def test_title_starting_with_lecture_is_a_lecture():
+    d = classify(CFG, "Lecture_4.pptx", "Lecture 4", "", doc("CST-2101\nLecture 4: Assignment Operators\nx"))
+    assert d == Decision("Lectures", "content", True)
+
+
+@pytest.mark.parametrize("title", ["Listening Practice Test", "Tutorial-II (Mid-Term)",
+                                   "TUTORIAL-I (Mid-Term)"])
+def test_real_test_papers_stay_tests(title):
+    d = classify(CFG, "x.pdf", "x", "", doc(f"Name:____\n{title}\nAnswer ALL questions."))
+    assert d == Decision("Tests", "content", True)

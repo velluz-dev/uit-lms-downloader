@@ -83,3 +83,19 @@ def test_unreadable_files_give_empty_doc(tmp_path):
     (tmp_path / "net.pka").write_bytes(b"\x00\x01")
     for name in ("bad.pptx", "bad.docx", "cut.pdf", "a.zip", "net.pka", "missing.pdf"):
         assert read_doc(tmp_path / name) == empty, name
+
+
+def test_read_pptx_follows_presentation_order(tmp_path):
+    p = make_pptx(tmp_path / "s.pptx", [["Old intro"], ["Lecture 7"], ["Body"]])
+    with zipfile.ZipFile(p, "a") as z:
+        z.writestr("ppt/presentation.xml",
+                   '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+                   '<p:sldId id="256" r:id="rId9"/><p:sldId id="257" r:id="rId8"/><p:sldId id="258" r:id="rId7"/>'
+                   "</p:sldIdLst></p:presentation>")
+        z.writestr("ppt/_rels/presentation.xml.rels",
+                   '<Relationships xmlns="x"><Relationship Id="rId7" Target="slides/slide1.xml"/>'
+                   '<Relationship Id="rId8" Target="slides/slide3.xml"/>'
+                   '<Relationship Id="rId9" Target="slides/slide2.xml"/></Relationships>')
+    d = read_doc(p)
+    assert d.title == "Lecture 7"
+    assert d.text.splitlines()[:3] == ["Lecture 7", "Body", "Old intro"]
