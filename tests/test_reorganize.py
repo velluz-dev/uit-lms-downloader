@@ -139,3 +139,35 @@ def test_resume_handles_only_leftovers(world, monkeypatch):
     assert [m.key for m in left] == ["mod:1:/AI.pdf"]
     reorg.apply_moves(root, db, left, log=lambda m: None)
     assert reorg.needs_reorganize(root, cfg) == 0
+
+
+def test_resume_keeps_moodle_folder_for_current_site(world, monkeypatch):
+    root, db, cfg, _ = world
+    old = "CST-4104 - CST-4104 Artificial Intelligence"
+    rel = f"{old}/Lectures/03 Search/Week3 Pack/a.pdf"
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_bytes(b"a")
+    db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path, status) "
+               "VALUES('lms','mod:7:/a.pdf',?,'Lectures','03 Search','Week3 Pack','a.pdf',?,'new')", (old, rel))
+    db.commit()
+    real = reorg._move
+    monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
+                        if s.name == "a.pdf" else real(s, d))
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    monkeypatch.setattr(reorg, "_move", real)
+    left = by_key(reorg.plan_moves(root, db, cfg, only_old=True))["mod:7:/a.pdf"]
+    assert left.sub == ["Week3 Pack"]
+    assert left.new_rel.endswith("03 Search/Week3 Pack/a.pdf")
+
+
+def test_course_folder_chosen_once_per_code(world):
+    root, db, cfg, _ = world
+    from uitlms.db import stable_course_dir
+    stored = "LMS Archive/CST-2602-D - CST-2602 Myanmar Literature and Language (Social Communicati"
+    first = stable_course_dir(db, stored)
+    assert first == "Semester 2/CST-2602 Myanmar Literature and Language"
+    assert stable_course_dir(db, "CST-2602-D", "CST-2602 Myanmar Literature and Language (Social Communication)") == first
+    assert stable_course_dir(db, "CST-2602", "Myanmar Literature (renamed by teacher)") == first
+    from uitlms.naming import course_dir
+    assert stable_course_dir(db, "E-1101", "English") == course_dir("E-1101", "English")     # no code: not stored
+    assert db.execute("SELECT COUNT(*) FROM course_dirs").fetchone()[0] == 1   # only CST-2602

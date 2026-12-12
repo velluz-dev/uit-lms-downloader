@@ -57,14 +57,20 @@ def semester_allowed(cfg: dict, sem) -> bool:
     return (sem in allowed) if sem is not None else ("other" in allowed)
 
 
-def note_new_semesters(cfg: dict, sems) -> list:
-    """Semesters never seen before. When the user picked certain semesters, new ones join
-    that choice, so a new semester is never skipped without them knowing. The first call
-    only records what exists, so semesters the user left unticked stay unticked."""
-    found = {s for s in sems if isinstance(s, int)}
-    seen = set(cfg.get("semesters_seen") or [])
-    new = sorted(found - seen) if seen else []
-    cfg["semesters_seen"] = sorted(seen | found)
+def note_new_semesters(cfg: dict, site: str, sems) -> list:
+    """Semesters never seen before on this site. When the user picked certain semesters,
+    new ones join that choice, so a new semester is never skipped without them knowing.
+    The first time a site is seen only records what it has, so semesters the user left
+    unticked stay unticked."""
+    found = {s for s in sems if isinstance(s, int) and not isinstance(s, bool)}
+    seen_all = cfg.get("semesters_seen")
+    if not isinstance(seen_all, dict):
+        seen_all = {}
+    first = site not in seen_all
+    seen = set(seen_all.get(site) or [])
+    new = [] if first else sorted(found - seen)
+    seen_all[site] = sorted(seen | found)
+    cfg["semesters_seen"] = seen_all
     if new and cfg.get("semesters"):
         cfg["semesters"] = list(cfg["semesters"]) + [s for s in new if s not in cfg["semesters"]]
     return new
@@ -82,7 +88,10 @@ def course_folder(course: dict) -> str:
 
 _CODE_RE = re.compile(r"(?<![A-Za-z])(CST|CT|CS)\s*[-_ ]?\s*(\d{3,4})(?!\d)", re.I)
 # Section / year tags teachers add to course names: -D, -SEM-II-D, -Sec-D, 2026S2D ...
-_TAG_RE = re.compile(r"^(?:SEM[-_ ]?[IVX]+|Sec(?:tion)?|[A-D]|\d{4}S\d+[A-Z]?)(?:[-_ ]+|$)", re.I)
+# A lone section letter or "Sec" counts only when a dash or the end follows ("-D", "Sec-D",
+# "Sec D"), so names like "C Programming" or "Section Leaders" keep their words.
+_TAG_RE = re.compile(r"^(?:(?:SEM[-_ ]?[IVX]+|\d{4}S\d+[A-Z]?)(?:[-_ ]+|$)"
+                     r"|Sec(?:tion)?(?:[-_]+|\s+(?=[A-D]$)|$)|[A-D](?:[-_]+|$))", re.I)
 OLD_COURSE_CAP = 80        # course_folder() cut names at this length
 _STOP_WORDS = {"and", "of", "the", "to", "for", "in", "with", "&"}
 

@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .classify import Decision, apply_majority, classify
-from .constants import STATE_DIR
-from .db import open_db
+from .constants import SITES, STATE_DIR
+from .db import open_db, stable_course_dir
 from .layout import target_rel
-from .naming import course_dir, fmt_time, unique_path
+from .naming import fmt_time, unique_path
 from .reader import read_doc
 
 MAX_PATH_LEN = 235
@@ -53,7 +53,7 @@ def _course_map(db) -> dict:
     for table in ("files", "assignments", "tests", "links"):
         for (c,) in db.execute(f"SELECT DISTINCT course FROM {table}"):
             if c and c not in out:
-                out[c] = course_dir(*known[c]) if c in known else course_dir(c)
+                out[c] = stable_course_dir(db, *known[c]) if c in known else stable_course_dir(db, c)
     return out
 
 
@@ -85,17 +85,21 @@ def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=False) ->
         if stop is not None and stop.is_set():
             return []
         parts = r["rel_path"].split("/")
-        skip = len((r["course"] or "").split("/")) + 2       # course part(s), type, section
+        # Old layout: [site folder/]course/type/section/[Moodle folders/]file. Count from the
+        # site, not from r["course"], which a stopped run may already have renamed.
+        site_dir = SITES.get(r["site"], {}).get("folder") or ""
+        skip = len([x for x in site_dir.split("/") if x]) + 3
         sub = parts[skip:-1] if len(parts) > skip + 1 else []
         if (r["site"], r["key"]) in manual:
             d = Decision(manual[(r["site"], r["key"])], "you", True)
         else:
             d = classify(cfg, r["filename"] or parts[-1], r["module"] or "", r["week"] or "",
                          read_doc(root / r["rel_path"]), is_assign=r["key"].startswith("assign:"))
-        new_course = cmap.get(r["course"]) or course_dir(r["course"] or "")
+        new_course = cmap.get(r["course"]) or stable_course_dir(db, r["course"] or "")
         found.append((r, parts[-1], sub, new_course, d))
         if progress:
             progress(i, len(rows))
+    db.commit()                          # keep the course folders chosen above
     decisions = apply_majority([((r["site"], c, r["week"]), d) for r, _, _, c, d in found])
     moves = []
     for (r, disk_name, sub, new_course, _), d in zip(found, decisions):

@@ -1,6 +1,7 @@
 """Courses tab: semester filter, search and per-course include/exclude."""
 
 import html
+import json
 import tkinter as tk
 
 from ...constants import SITES
@@ -72,10 +73,12 @@ class CoursesPage(tk.Frame):
     def set_courses(self, rows):
         self.app.state["courses"] = list(rows)
         cfg = self.app.cfg
-        seen = list(cfg.get("semesters_seen") or [])
-        for sem in note_new_semesters(cfg, {course_semester(c) for _, c in rows}):
-            self.app.log(f"New semester {sem} found, added to sync.")
-        if cfg["semesters_seen"] != seen:
+        seen = json.dumps(cfg.get("semesters_seen"), sort_keys=True)
+        for site in sorted({s for s, _ in rows}):
+            sems = {course_semester(c) for s, c in rows if s == site}
+            for sem in note_new_semesters(cfg, site, sems):
+                self.app.log(f"New semester {sem} found, added to sync.")
+        if json.dumps(cfg["semesters_seen"], sort_keys=True) != seen:
             self.app.save_cfg()
         self._build_semesters(rows)
         self.paint()
@@ -127,8 +130,6 @@ class CoursesPage(tk.Frame):
     def save_semesters(self):
         chosen = [k for k, v in self.sem_vars.items() if v.get()]
         self.app.cfg["semesters"] = [] if len(chosen) == len(self.sem_vars) else chosen
-        shown = {k for k in self.sem_vars if isinstance(k, int)}
-        self.app.cfg["semesters_seen"] = sorted(set(self.app.cfg.get("semesters_seen") or []) | shown)
         self.app.save_cfg()
         self.paint()
 

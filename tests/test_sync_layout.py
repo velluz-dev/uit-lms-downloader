@@ -109,7 +109,7 @@ def test_collect_records_courses(tmp_path):
 def test_sync_adds_new_semester(tmp_path, monkeypatch):
     import uitlms.sync as syncmod
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    cfg.update(root=str(tmp_path / "UIT-LMS"), notify=False, semesters=[4], semesters_seen=[1, 2, 3, 4])
+    cfg.update(root=str(tmp_path / "UIT-LMS"), notify=False, semesters=[4], semesters_seen={"lms": [1, 2, 3, 4]})
     saved, logs, collected = [], [], []
 
     class M:
@@ -126,3 +126,21 @@ def test_sync_adds_new_semester(tmp_path, monkeypatch):
     assert saved and saved[0] == [4, 5]
     assert "CST-5101" in collected
     assert any("New semester 5 found" in m for m in logs)
+
+
+def test_collect_uses_stored_course_folder(tmp_path):
+    s, db, _ = make(tmp_path, 2)
+    db.execute("INSERT INTO course_dirs VALUES('CST-2602', 'Semester 2/CST-2602 Myanmar Literature and Language')")
+
+    class M:
+        base = "https://lms.example"
+
+        def call(self, fn, **kw):
+            if fn == "core_course_get_contents":
+                return [{"name": "01 Prose", "modules": [{"id": 5, "modname": "resource", "name": "Ch 1",
+                         "contents": [{"type": "file", "fileurl": "u", "filename": "ch1.pptx"}]}]}]
+            return {}
+
+    course = {"id": 3, "shortname": "CST-2602", "fullname": "CST-2602 Myanmar Literature and Language (Social Communication)"}
+    items = s._collect(M(), "lms", [course], db)
+    assert items and items[0]["course"] == "Semester 2/CST-2602 Myanmar Literature and Language"

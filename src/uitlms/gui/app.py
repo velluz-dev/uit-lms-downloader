@@ -457,8 +457,9 @@ class App:
             sy = Syncer(self.cfg, log=self.log, progress=lambda d, t: self.q.put(("prog", (d, t))),
                         stop_flag=self.stop)
             sy.run()
-            if sy.layout2 and needs_reorganize(self.root_dir(), {"layout": 1}):
-                self._move_files(self.root_dir())   # files a locked move left behind
+            left = needs_reorganize(self.root_dir(), {"layout": 1}) if sy.layout2 else 0
+            if left:                        # old-layout files: ask again, never move silently
+                self.q.put(("call", lambda: self._apply_layout(left)))
 
             def after():
                 self.refresh_dashboard()

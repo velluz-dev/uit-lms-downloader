@@ -11,13 +11,12 @@ from pathlib import Path
 from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
 from .config import save_config
-from .db import open_db
+from .db import open_db, stable_course_dir
 from .index_page import write_index
 from .layout import target_rel
 from .moodle import Moodle, MoodleError, clean_url, connect, has_login
 from .naming import (
     categorize,
-    course_dir,
     course_folder,
     course_semester,
     note_new_semesters,
@@ -99,7 +98,7 @@ class Syncer:
             db.execute("INSERT OR REPLACE INTO courses VALUES(?,?,?,?,?)",
                        (site, c["id"], cdir, c.get("shortname"), c.get("fullname")))
             if self.layout2:
-                cdir = course_dir(c.get("shortname"), c.get("fullname"))
+                cdir = stable_course_dir(db, c.get("shortname"), c.get("fullname"))
             course_dir_by_id[c["id"]] = cdir
             try:
                 sections = m.call("core_course_get_contents", courseid=c["id"])
@@ -444,11 +443,11 @@ class Syncer:
                 except Exception as e:
                     self.log(f"{SITES[site]['label']}: error: {e}")
                     continue
-                seen = list(self.cfg.get("semesters_seen") or [])
-                new = note_new_semesters(self.cfg, {course_semester(c) for c in courses})
+                seen = json.dumps(self.cfg.get("semesters_seen"), sort_keys=True)
+                new = note_new_semesters(self.cfg, site, {course_semester(c) for c in courses})
                 for sem in new:
                     self.log(f"New semester {sem} found, added to sync.")
-                if self.cfg["semesters_seen"] != seen:
+                if json.dumps(self.cfg["semesters_seen"], sort_keys=True) != seen:
                     try:
                         save_config(self.cfg)
                     except OSError as e:

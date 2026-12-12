@@ -138,30 +138,50 @@ def test_target_rel_respects_max_len():
 
 
 def test_new_semester_added_to_selection():
-    cfg = {"semesters": [4], "semesters_seen": [1, 2, 3, 4]}
-    assert note_new_semesters(cfg, {4, 5}) == [5]
+    cfg = {"semesters": [4], "semesters_seen": {"lms": [1, 2, 3, 4]}}
+    assert note_new_semesters(cfg, "lms", {4, 5}) == [5]
     assert cfg["semesters"] == [4, 5]
-    assert 5 in cfg["semesters_seen"]
+    assert 5 in cfg["semesters_seen"]["lms"]
 
 
 def test_all_semesters_selection_unchanged():
-    cfg = {"semesters": [], "semesters_seen": [1, 2, 3, 4]}
-    assert note_new_semesters(cfg, {4, 5}) == [5]
+    cfg = {"semesters": [], "semesters_seen": {"lms": [1, 2, 3, 4]}}
+    assert note_new_semesters(cfg, "lms", {4, 5}) == [5]
     assert cfg["semesters"] == []
-    assert sorted(cfg["semesters_seen"]) == [1, 2, 3, 4, 5]
+    assert cfg["semesters_seen"]["lms"] == [1, 2, 3, 4, 5]
 
 
-@pytest.mark.parametrize("seen", [None, []])
+@pytest.mark.parametrize("seen", [None, [], {}, [3, 4]])
 def test_first_run_marks_all_seen(seen):
     cfg = {"semesters": [4]}
     if seen is not None:
         cfg["semesters_seen"] = seen
-    assert note_new_semesters(cfg, {3, 4, 5}) == []
-    assert sorted(cfg["semesters_seen"]) == [3, 4, 5]
+    assert note_new_semesters(cfg, "lms", {3, 4, 5}) == []
+    assert cfg["semesters_seen"]["lms"] == [3, 4, 5]
     assert cfg["semesters"] == [4]
+
+
+def test_first_run_per_site_keeps_unticked_semesters():
+    cfg = {"semesters": [4], "semesters_seen": {}}
+    assert note_new_semesters(cfg, "lms", {4}) == []
+    assert note_new_semesters(cfg, "archive", {1, 2, 3}) == []      # first time this site
+    assert cfg["semesters"] == [4]
+    assert note_new_semesters(cfg, "lms", {4, 5}) == [5]
+    assert cfg["semesters"] == [4, 5]
 
 
 def test_unknown_semester_ignored():
-    cfg = {"semesters": [4], "semesters_seen": [4]}
-    assert note_new_semesters(cfg, {4, None, "other"}) == []
+    cfg = {"semesters": [4], "semesters_seen": {"lms": [4]}}
+    assert note_new_semesters(cfg, "lms", {4, None, "other"}) == []
     assert cfg["semesters"] == [4]
+
+
+@pytest.mark.parametrize("stored,expected", [
+    ("CST-1102 C Programming", "CST-1102 C Programming"),
+    ("CS-1024 A Brief History of Computing", "CS-1024 A Brief History of Computing"),
+    ("CST-3301 Section Leaders Training", "CST-3301 Section Leaders Training"),
+    ("CST-3301-Sec-D - CST-3301 Software Engineering", "CST-3301 Software Engineering"),
+    ("CST-3301 Sec D - CST-3301 Software Engineering", "CST-3301 Software Engineering"),
+])
+def test_single_letter_words_kept(stored, expected):
+    assert course_dir_name(stored) == expected

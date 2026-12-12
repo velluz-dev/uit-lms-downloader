@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from .constants import NO_WINDOW, STATE_DIR
+from .naming import course_code, course_dir
 
 
 SCHEMA = """
@@ -36,10 +37,27 @@ CREATE TABLE IF NOT EXISTS courses(
 CREATE TABLE IF NOT EXISTS sorting(
   site TEXT, key TEXT, category TEXT, source TEXT, sure INTEGER, sha256 TEXT, sub TEXT,
   PRIMARY KEY(site, key));
+CREATE TABLE IF NOT EXISTS course_dirs(
+  code TEXT PRIMARY KEY, dir TEXT);
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER, finished INTEGER,
   summary TEXT);
 """
+
+
+def stable_course_dir(db, *texts) -> str:
+    """The course's folder ('Semester 4/CST-4104 Artificial Intelligence'), chosen the first
+    time a course code is seen and kept after that, so a course whose name differs between
+    sources (or that a teacher renames) never splits into two folders."""
+    new = course_dir(*texts)
+    code = course_code(*texts)
+    if not code:
+        return new
+    row = db.execute("SELECT dir FROM course_dirs WHERE code=?", (code,)).fetchone()
+    if row:
+        return row[0]
+    db.execute("INSERT INTO course_dirs(code, dir) VALUES(?, ?)", (code, new))
+    return new
 
 
 _DB_READY = set()

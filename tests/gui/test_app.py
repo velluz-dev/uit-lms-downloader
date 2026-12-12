@@ -81,7 +81,7 @@ def test_home_apply_renders_counts_and_rows(app):
 
 def test_courses_new_semester_ticked(app):
     app.cfg["semesters"] = [4]
-    app.cfg["semesters_seen"] = [4]
+    app.cfg["semesters_seen"] = {"lms": [4]}
     page = app.pages["courses"]
     page.set_courses([("lms", {"id": 3, "shortname": "CST-4105", "fullname": "CST-4105 Java"}),
                       ("lms", {"id": 9, "shortname": "CST-5101", "fullname": "CST-5101 Compilers"})])
@@ -401,3 +401,27 @@ def test_set_type_moves_file_and_remembers(app):
         (f"{course}/Tutorials/AI.pdf", "Tutorials")
     assert db.execute("SELECT category, source FROM sorting").fetchone()[:] == ("Tutorials", "you")
     db.close()
+
+
+def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
+    app.cfg["layout"] = 2
+    moved = []
+
+    class FakeSyncer:
+        layout2 = True
+        new_pending = []
+
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self):
+            return {}
+    monkeypatch.setattr(appmod, "Syncer", FakeSyncer)
+    monkeypatch.setattr(appmod, "has_login", lambda s: True)
+    monkeypatch.setattr(appmod, "needs_reorganize", lambda root, cfg: 3)
+    monkeypatch.setattr(app, "_move_files", lambda root: moved.append(root))
+    app.sync_now()
+    home = app.pages["home"]
+    assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
+    assert "3 files" in home.layout_var.get()
+    assert moved == []
