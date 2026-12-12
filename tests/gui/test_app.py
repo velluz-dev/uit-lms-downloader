@@ -101,3 +101,32 @@ def test_courses_skipped_and_search(app):
 
     assert page.table.on_cell_click("lms:1", "sync") is True
     assert "1" in app.cfg["excluded_courses"]["lms"]
+
+
+def _waiting(i, decision=None):
+    return {"site": "lms", "key": f"k{i}", "course": "CST-1301-D/CST-1301 Business",
+            "category": "Reference Books", "week": "Week 01", "module": "Books",
+            "filename": f"book{i}.pdf", "size": 1024 * 1024 * (i + 1), "time_created": 1765500000,
+            "time_modified": 1765500000, "reason": "reference book", "decision": decision}
+
+
+def test_queue_choose_applies_to_selection_or_all(app):
+    page = app.pages["queue"]
+    page.apply([_waiting(0), _waiting(1), _waiting(2)])
+    app.win.update()
+    page.choose("yes")
+    assert [r["choice"][0] for r in page.table.rows] == ["Download"] * 3
+    page.table.selection.click(1)
+    page.choose("no")
+    assert [r["choice"][0] for r in page.table.rows] == ["Download", "Skip", "Download"]
+    assert page.choices() == [("lms", "k0", "yes"), ("lms", "k1", "no"), ("lms", "k2", "yes")]
+    page.apply([])
+    page.choose("yes")
+    assert page.table.rows == [] and page.choices() == []
+
+
+def test_short_reason_drops_size():
+    from uitlms.gui.pages.queue import short_reason
+    assert short_reason("reference book (23.0 MB)") == "Reference book"
+    assert short_reason("program file") == "Program file"
+    assert short_reason("") == ""
