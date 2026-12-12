@@ -5,6 +5,9 @@ dist/
 *.exe
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
 
 # never commit personal data or downloads
 .uitlms/

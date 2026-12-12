@@ -1,0 +1,106 @@
+# Architecture
+
+UIT LMS Downloader is a single-user desktop app. It talks to the UIT Moodle sites
+through Moodle's mobile web-service API, saves course files into a local folder,
+and keeps track of what it has downloaded in a SQLite database next to those files.
+It runs on the user's own computer only: it has no server and sends no telemetry.
+
+## Layers
+
+Each module has one job. Imports only point downward in this diagram, so lower
+layers never depend on the window or the sync engine.
+
+```mermaid
+flowchart TD
+    main["main.py (launcher)"] --> cli
+    cli --> gui_app["gui/app.py"]
+    cli --> sync
+    gui_app --> gui_dash["gui/dashboard.py"]
+    gui_app --> sync
+    gui_app --> pending
+    gui_app --> scheduler
+    sync --> moodle
+    sync --> index_page
+    sync --> notifications
+    pending --> index_page
+    moodle --> credentials
+    sync --> db
+    pending --> db
+    gui_dash --> db
+    moodle --> config
+    credentials --> config
+    index_page --> naming
+    sync --> naming
+    config --> constants
+    db --> constants
+```
+
+| Layer | Modules | What they do |
+|---|---|---|
+| Entry | `main.py`, `cli.py`, `__main__.py` | Parse `--sync` / `--auto`, otherwise open the window |
+| Interface | `gui/app.py`, `gui/dashboard.py` | Tkinter window; dashboard queries and date formatting |
+| Application | `sync.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, approval queue, daily task, toasts, `index.html` |
+| Integration | `moodle.py`, `credentials.py` | HTTPS calls to Moodle; tokens in the OS keychain; DPAPI-encrypted password |
+| Storage | `db.py`, `config.py` | SQLite state per download folder; settings in `%APPDATA%\uitlms\config.json` |
+| Foundation | `constants.py`, `paths.py`, `naming.py` | Names, sites, file types; bundled asset paths; folder naming and categories |
+
+## How a sync runs
+
+`Syncer.run()` in `sync.py` does the same thing whether the window, `--sync` or the
+daily `--auto` task started it:
+
+1. **Index local files.** Hash what's already in the download folder, so files the
+   user downloaded by hand are recognised as duplicates.
+2. **Log in.** For each site with a saved login, `moodle.connect()` loads the token from
+   the keychain. If the token has expired and a password is remembered, it logs in
+   again and saves the new token.
+3. **Collect.** Read enrolled courses (`core_enrol_get_users_courses`), drop courses
+   excluded by semester or by hand, then read each course's contents, assignments and
+   quizzes (`core_course_get_contents`, `mod_assign_get_assignments`,
+   `mod_quiz_get_quizzes_by_courses`).
+4. **Decide each file.** `naming.categorize()` picks Lectures / Tutorials / Assignments /
+   Tests / Reference Books / Others; `course_folder()` and `week_folder()` build the path.
+   Programs, big archives and reference books go to the approval queue (`asks` table)
+   instead of being downloaded.
+5. **Download.** Each file is written to `.uitlms/tmp/*.part`, hashed, then moved into
+   place. A file whose hash already exists is recorded as a duplicate and not saved
+   twice. One failed file never stops the sync.
+6. **Finish.** Record the run, rebuild `index.html`, append to `sync-log.txt`, and show
+   a Windows notification summarising what's new.
+
+The window runs syncs on a worker thread and passes progress and log lines back to
+the Tk main loop through a `queue.Queue`.
+
+## Data the app keeps
+
+| Where | What |
+|---|---|
+| Windows Credential Manager (`uitlms-downloader`) | Moodle token per site |
+| `%LOCALAPPDATA%\uitlms\password-<site>.dpapi` | Optional remembered password, DPAPI-encrypted for this Windows user |
+| `%APPDATA%\uitlms\config.json` | Settings: folder, semesters, size limits, categories |
+| `<download folder>\.uitlms\state.db` | Tables `files`, `local_hashes`, `assignments`, `tests`, `links`, `asks`, `runs` |
+| `<download folder>\index.html` | Generated overview page |
+
+## Security choices
+
+- Only HTTPS URLs are accepted (`moodle._check_https`); certificates are verified
+  against the Windows certificate store through `truststore`.
+- The password is sent only to `/login/token.php` and is never logged or written in
+  plain text. Tokens are stripped from any URL that gets saved or shown (`clean_url`).
+- Executable and script file types (`EXEC_EXTS`) are never downloaded without the
+  user's OK.
+- `subprocess` calls use argument lists, never `shell=True`.
+
+## Packaging
+
+`scripts/build-exe.bat` runs PyInstaller on `main.py` with `--paths src` and bundles
+`src/uitlms/assets/` as `assets/`. `paths.resource_dir()` finds the assets both in a
+source checkout and inside the one-file `.exe`. The daily scheduled task runs the
+`.exe` with `--auto`, or `pythonw main.py --auto` when the app runs from Python.
+
+## Tests
+
+`python -m pytest` runs the tests in `tests/`: naming and category rules, notification
+text, the index page, the approval queue round trip, and a check that the assets are
+where the app expects them. The window and live Moodle calls aren't covered yet.
+To test against a fake server, set `UITLMS_URL_LMS` / `UITLMS_URL_ARCHIVE`.

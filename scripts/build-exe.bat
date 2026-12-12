@@ -1,23 +1,23 @@
 @echo off
-REM Builds "UIT LMS Downloader.exe" in this folder. Run once; takes about a minute.
+REM Builds "UIT LMS Downloader.exe" in the project folder. Run once; takes about a minute.
 REM Publisher: Hein Thu Aung (), UIT Student
-cd /d "%~dp0"
+cd /d "%~dp0.."
 echo.
 echo  Building UIT LMS Downloader.exe ...
 echo.
 where python >nul 2>nul || goto :nopython
 
-python -m pip install --user --upgrade pyinstaller requests keyring truststore pywin32-ctypes || goto :fail
+python -m pip install --user --upgrade -r requirements.txt pyinstaller pywin32-ctypes || goto :fail
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --name "UIT LMS Downloader" ^
-  --icon app_icon.ico ^
-  --add-data "uit_theme;uit_theme" ^
-  --add-data "app_icon.png;." ^
+  --icon src\uitlms\assets\app_icon.ico ^
+  --paths src ^
+  --add-data "src\uitlms\assets;assets" ^
   --collect-submodules keyring --copy-metadata keyring ^
   --hidden-import keyring.backends.Windows --hidden-import truststore ^
-  --version-file version_info.txt ^
-  uitlms.py || goto :fail
+  --version-file packaging\version_info.txt ^
+  main.py || goto :fail
 
 copy /y "dist\UIT LMS Downloader.exe" "UIT LMS Downloader.exe" >nul
 rmdir /s /q build 2>nul
@@ -25,7 +25,7 @@ rmdir /s /q dist 2>nul
 del /q "UIT LMS Downloader.spec" 2>nul
 
 echo.
-echo  Done!  Double-click "UIT LMS Downloader.exe" in this folder.
+echo  Done!  Double-click "UIT LMS Downloader.exe" in the project folder.
 echo  You can move the .exe anywhere or pin it to the taskbar.
 echo.
 pause

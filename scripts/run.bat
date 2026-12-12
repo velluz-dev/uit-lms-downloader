@@ -1,6 +1,6 @@
 @echo off
-REM Double-click to open the UIT LMS Downloader.
-cd /d "%~dp0"
+REM Double-click to open the UIT LMS Downloader (runs from Python, no .exe needed).
+cd /d "%~dp0.."
 python -c "import requests, keyring, truststore" 2>nul || (
   echo Installing required packages ^(first run only^)...
   python -m pip install --user -r requirements.txt || (
@@ -11,4 +11,4 @@ python -c "import requests, keyring, truststore" 2>nul || (
     exit /b 1
   )
 )
-start "" pythonw "%~dp0uitlms.py"
+start "" pythonw "%CD%\main.py"

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uitlms"
+version = "1.0.0"
+description = "Desktop app that downloads and organizes UIT LMS (Moodle) course files locally."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Hein Thu Aung" }]
+dependencies = [
+    "requests>=2.28",
+    "truststore>=0.9",
+    "keyring>=24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+build = ["pyinstaller>=6", "pywin32-ctypes; sys_platform == 'win32'"]
+
+[project.scripts]
+uitlms = "uitlms.cli:main"
+
+[project.gui-scripts]
+uitlms-gui = "uitlms.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+uitlms = ["assets/*", "assets/**/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -21,10 +21,10 @@ UIT-LMS/
 
 1. Install Python 3.10 or newer from python.org. During setup, tick **"Add python.exe to PATH"**.
 2. Put this folder anywhere, for example `C:\Users\<you>\SCRAPE\uitlms`.
-3. Double-click **Build EXE.bat**. It takes about a minute and creates **UIT LMS Downloader.exe** in the same folder.
+3. Open the **scripts** folder and double-click **build-exe.bat**. It takes about a minute and creates **UIT LMS Downloader.exe** in the main project folder.
 4. Double-click **UIT LMS Downloader.exe**. You can move it anywhere, pin it to the taskbar, or right-click it → *Send to → Desktop (create shortcut)*. Once it's built, the .exe doesn't need Python.
 
-If you'd rather not build the .exe, **Start UIT LMS Downloader.bat** runs the same app straight from Python.
+If you'd rather not build the .exe, **scripts\run.bat** runs the same app straight from Python.
 
 Windows SmartScreen may warn that the .exe is "unrecognized", because you built it yourself and it isn't signed. Click *More info → Run anyway*.
 
@@ -132,9 +132,31 @@ To change the keywords, edit `categories` in `%APPDATA%\uitlms\config.json`.
 ## Command line (optional)
 
 ```
-python uitlms.py           # open the window
-python uitlms.py --sync    # sync in the console using the saved login
+python main.py             # open the window
+python main.py --sync      # sync in the console using the saved login
 ```
+
+## For developers
+
+```
+uit-lms-downloader/
+├── main.py                 launcher (the .exe and the daily task start here)
+├── src/uitlms/             the app, one module per job
+│   ├── gui/                desktop window
+│   └── assets/             theme and icon, bundled into the .exe
+├── tests/                  pytest tests
+├── scripts/                build-exe.bat, run.bat
+├── packaging/              Windows file details for the .exe
+├── tools/                  theme and icon generators
+└── docs/                   architecture notes
+```
+
+```
+pip install -e ".[dev]"     # install the app (as the `uitlms` command) and pytest
+python -m pytest            # run the tests
+```
+
+How the parts fit together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## If login fails
 
@@ -147,4 +169,4 @@ Use this only for your own account and courses. It downloads at a normal pace, o
 
 UIT LMS Downloader 1.0.0 · Published by **Hein Thu Aung ()**, UIT Student.
 
-The window theme is a UIT-teal recolour of [Sun Valley ttk theme](https://github.com/rdbende/Sun-Valley-ttk-theme) (MIT licence, see `uit_theme/LICENSE-sv-ttk.txt`).
+The window theme is a UIT-teal recolour of [Sun Valley ttk theme](https://github.com/rdbende/Sun-Valley-ttk-theme) (MIT licence, see `src/uitlms/assets/uit_theme/LICENSE-sv-ttk.txt`).
