@@ -1,10 +1,12 @@
 """Settings tab: two-column grid of cards plus an About card."""
 
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 from ...constants import APP_NAME, APP_VERSION, PUBLISHER, PUBLISHER_ROLE, SITES
+from ...semesters import course_name, current_semester, timeline
 from ..widgets import Button, Card, Checkbox, Dropdown, FitLabel, ScrollFrame, TextInput
 
 THEMES = {"system": "Same as Windows", "light": "Light", "dark": "Dark"}
@@ -111,8 +113,28 @@ class SettingsPage(tk.Frame):
         tk.Label(look, text="Light and dark both use the UIT teal accent.", font=th.font("small"),
                  bg=c["card"], fg=c["muted"]).pack(anchor="w", pady=(th.px(10), 0))
 
+        # ---- semesters (layout 3: worked out from upload dates)
+        sems = section(3, 0, "Semesters", colspan=2)
+        sr = row(sems)
+        tk.Label(sr, text="I'm in semester", font=th.font("body"), bg=c["card"],
+                 fg=c["text"]).pack(side="left")
+        cur = cfg.get("current_semester")
+        self.cur_var = tk.StringVar(value=str(cur) if cur else "")
+        ti = TextInput(sr, th, self.cur_var, width_chars=4)
+        ti.pack(side="left", padx=(th.px(10), th.px(8)))
+        ti.entry.bind("<Return>", lambda e: self._save_current(), add="+")
+        Button(sr, th, "Save", self._save_current).pack(side="left")
+        tk.Label(sems, text="Each course's semester comes from when its files were uploaded. "
+                 "Changing the number here renumbers them all and moves their folders. "
+                 "To fix one course, right-click it in the Courses tab.", font=th.font("small"),
+                 bg=c["card"], fg=c["muted"], anchor="w", justify="left", wraplength=th.px(820)).pack(
+            fill="x", pady=(th.px(10), th.px(8)))
+        self.timeline_box = tk.Frame(sems, bg=c["card"])
+        self.timeline_box.pack(fill="x")
+        self.timeline_rows = []
+
         # ---- about
-        about = section(3, 0, "About", colspan=2)
+        about = section(4, 0, "About", colspan=2)
         self.about_card = self.cards[-1]
         tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}  ·  MIT License",
                  font=th.font("body"), bg=c["card"], fg=c["text"]).pack(anchor="w")
@@ -120,6 +142,7 @@ class SettingsPage(tk.Frame):
                  "lms-archive.uit.edu.mm.", font=th.font("small"), bg=c["card"],
                  fg=c["muted"]).pack(anchor="w", pady=(th.px(3), 0))
         self.refresh_accounts()
+        self.show_timeline(app.terms)
 
     # ---------------------------------------------------------------- app hooks
     def refresh_accounts(self):
@@ -147,7 +170,39 @@ class SettingsPage(tk.Frame):
                 pass
         cfg["root"] = self.root_var.get().strip() or cfg["root"]
 
+    def show_timeline(self, terms):
+        """terms: {course key: (time, semester, source)} -> one line per semester."""
+        th, c = self.app.theme, self.app.theme.c
+        for w in self.timeline_box.winfo_children():
+            w.destroy()
+        by_hand = {course_name(k) for k, v in terms.items() if v[2] == "you"}
+        self.timeline_rows = []
+        for sem, names, first, last in timeline(terms):
+            when = f"{datetime.fromtimestamp(first):%b %Y}"
+            if f"{datetime.fromtimestamp(last):%b %Y}" != when:
+                when += f" – {datetime.fromtimestamp(last):%b %Y}"
+            shown = [n + (" (you)" if n in by_hand else "") for n in names]
+            text = (f"Semester {sem}" if sem else "Other") + f"  ·  {when}  ·  {', '.join(shown)}"
+            self.timeline_rows.append(text)
+            FitLabel(self.timeline_box, th, text, font_role="small", color_key="muted").pack(
+                fill="x", pady=(0, th.px(2)))
+        if not terms:
+            text = ("Semesters are worked out on the next sync." if self.app.layout() >= 3 else
+                    "Semesters come from course codes until you reorganize your folder.")
+            tk.Label(self.timeline_box, text=text, font=th.font("small"), bg=c["card"],
+                     fg=c["muted"]).pack(anchor="w")
+
     # ---------------------------------------------------------------- actions
+    def _save_current(self):
+        v = self.cur_var.get().strip()
+        if v and not (v.isdigit() and 1 <= int(v) <= 20):
+            messagebox.showinfo(APP_NAME, "Enter your semester as a number from 1 to 20, "
+                                "or leave it empty.", parent=self.app.win)
+            return
+        n = int(v) if v else None
+        if n != current_semester(self.app.cfg):
+            self.app.set_current_semester(n)
+
     def _save(self):
         self.commit()
         self.app.save_cfg()

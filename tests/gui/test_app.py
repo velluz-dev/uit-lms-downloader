@@ -142,6 +142,56 @@ def test_short_reason_drops_size():
     assert short_reason("reference book (23.0 MB)") == "Reference book"
     assert short_reason("program file") == "Program file"
     assert short_reason("") == ""
+    assert short_reason("program file (.exe) that can run on your PC") == "Program file (.exe)"
+    assert short_reason("large zip file (45.0 MB)") == "Large zip file"
+
+
+def test_queue_buttons_say_which_rows_they_change(app):
+    page = app.pages["queue"]
+    page.apply([_waiting(0), _waiting(1), _waiting(2)])
+    app.win.update()
+    assert [b.text for b in page.bulk] == ["Download all 3", "Skip all 3", "Ask later for all 3"]
+    page.table.selection.click(1)
+    page.table.on_select()
+    assert [b.text for b in page.bulk] == ["Download selected (1)", "Skip selected (1)",
+                                           "Ask later for selected (1)"]
+
+
+def test_queue_click_choice_changes_one_row_and_marks_unsaved(app):
+    page = app.pages["queue"]
+    page.apply([_waiting(0), _waiting(1, "no")])
+    app.win.update()
+    rows = page.table.rows
+    assert [r["choice"][0] for r in rows] == ["Ask later", "Skip"]
+    assert rows[1]["file"][1] is None                       # saved before: no marker
+    assert not page.btn_save.enabled and page.unsaved.cget("text") == ""
+    assert page.table.on_cell_click(0, "choice") is True    # one click on the pill
+    assert rows[0]["choice"][0] == "Download" and rows[0]["file"][1] == "Not saved"
+    assert page.btn_save.enabled and page.unsaved.cget("text") == "1 change not saved"
+    for _ in range(2):                                      # Download -> Skip -> Ask later
+        page.table.on_cell_click(0, "choice")
+    assert rows[0]["choice"][0] == "Ask later" and rows[0]["file"][1] is None
+    assert not page.btn_save.enabled
+
+
+def test_queue_save_asks_for_confirmation(app, monkeypatch):
+    import uitlms.gui.pages.queue as queuemod
+    page = app.pages["queue"]
+    page.apply([_waiting(0), _waiting(1), _waiting(2)])
+    page.table.on_cell_click(0, "choice")                   # Download
+    page.table.on_cell_click(1, "choice")
+    page.table.on_cell_click(1, "choice")                   # Skip
+    asked, saved = [], []
+    monkeypatch.setattr(app, "save_decisions", lambda ch: saved.append(ch))
+    monkeypatch.setattr(queuemod.messagebox, "askyesno", lambda title, msg, **k: asked.append(msg) or False)
+    page.save()
+    assert saved == []                                      # said no: nothing saved
+    msg = asked[-1]
+    assert "Download 1 file now (1.0 MB)" in msg
+    assert "Skip 1 file" in msg and "1 file stays in the queue" in msg
+    monkeypatch.setattr(queuemod.messagebox, "askyesno", lambda title, msg, **k: True)
+    page.save()
+    assert saved == [[("lms", "k0", "yes"), ("lms", "k1", "no"), ("lms", "k2", None)]]
 
 
 def _all_widgets(w):
@@ -330,9 +380,12 @@ def test_layout_banner_shows_and_runs(app, monkeypatch):
     home = app.pages["home"]
     app.refresh_layout()
     assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
-    assert "5 files" in home.layout_var.get()
+    assert home.layout_var.get() == ("New folder layout: move your 5 files into UIT_lms / Archive "
+                                     "> Semester > course folders?")
+    app.cfg.update(semesters=[4], semesters_seen={"lms": [4]})
     app.reorganize()
-    assert _pump_until(app, lambda: app.cfg.get("layout") == 2 and not app.state["busy"])
+    assert _pump_until(app, lambda: app.cfg.get("layout") == 3 and not app.state["busy"])
+    assert app.cfg["semesters"] == [] and app.cfg["semesters_seen"] == {}   # code digits meant something else
     assert calls == ["plan", "apply"]
     assert home.layout_banner.winfo_manager() == ""
 
@@ -350,7 +403,7 @@ def test_layout_banner_not_now(app, monkeypatch):
 def test_new_install_skips_banner(app, monkeypatch):
     monkeypatch.setattr(appmod, "needs_reorganize", lambda root, cfg: 0)
     app.refresh_layout()
-    assert _pump_until(app, lambda: app.cfg.get("layout") == 2)
+    assert _pump_until(app, lambda: app.cfg.get("layout") == 3)
     assert app.pages["home"].layout_banner.winfo_manager() == ""
 
 
@@ -404,11 +457,11 @@ def test_set_type_moves_file_and_remembers(app):
 
 
 def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
-    app.cfg["layout"] = 2
+    app.cfg["layout"] = 3
     moved = []
 
     class FakeSyncer:
-        layout2 = True
+        layout, layout2 = 3, True
         new_pending = []
 
         def __init__(self, *a, **k):
@@ -425,6 +478,94 @@ def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
     assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
     assert "3 files" in home.layout_var.get()
     assert moved == []
+
+
+def _terms_world(app):
+    """Layout 3 on disk: CST-3115 in Semester 5 (worked out), CST-2402 in Semester 4 (by hand)."""
+    from uitlms.db import open_db, save_term
+    app.cfg["layout"] = 3
+    root = app.root_dir()
+    db = open_db(root)
+    for site, code, sem, src, t in (("lms", "CST-3115", 5, "time", 1_765_000_000),
+                                    ("archive", "CST-2402", 4, "you", 1_750_000_000),
+                                    ("archive", "CST-1101", 1, "time", 1_700_000_000)):
+        course = f"{'UIT_lms' if site == 'lms' else 'Archive'}/Semester {sem}/{code}"
+        rel = f"{course}/Lecture/{code}.pdf"
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).write_bytes(code.encode())
+        db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path,"
+                   " status, sha256, time_created) VALUES(?,?,?,'Lectures','00 General','',?,?,'new',?,?)",
+                   (site, f"k-{code}", course, f"{code}.pdf", rel, code, t))
+        db.execute("INSERT INTO sorting VALUES(?,?,'Lectures','name',1,?,'[]')", (site, f"k-{code}", code))
+        save_term(db, f"{site}:{code}", t, sem, src)
+    db.commit()
+    db.close()
+    return root
+
+
+LMS_COURSES = [("lms", {"id": 3, "shortname": "CST-3115-Sec-D", "fullname": "CST-3115 Software Eng"}),
+               ("archive", {"id": 4, "shortname": "CST-2402-D", "fullname": "CST-2402 Networking"}),
+               ("lms", {"id": 9, "shortname": "CST-3999", "fullname": "CST-3999 Brand new"})]
+
+
+def test_courses_tab_uses_worked_out_semesters(app):
+    _terms_world(app)
+    app.refresh_terms()
+    assert _pump_until(app, lambda: app.terms)
+    page = app.pages["courses"]
+    page.set_courses(LMS_COURSES)
+    app.win.update()
+    rows = {r["id"]: r for r in page.table.rows}
+    assert rows["lms:3"]["sem"] == "Semester 5"            # not 3 from the code
+    assert rows["archive:4"]["sem"] == "Semester 4"
+    assert rows["lms:9"]["sem"] == "Not sorted yet"         # sorted on the next sync
+    labels = {k: cb.label.cget("text") for k, cb in page.sem_checks.items()}
+    assert labels[5] == "Semester 5 · 1" and labels[4] == "Semester 4 · 1"
+    assert "upload dates" in page.sem_hint.cget("text")
+
+
+def test_course_menu_sets_semester(app, monkeypatch):
+    import uitlms.gui.pages.courses as coursesmod
+    root = _terms_world(app)
+    app.refresh_terms()
+    assert _pump_until(app, lambda: app.terms)
+    page = app.pages["courses"]
+    page.set_courses(LMS_COURSES)
+    shown = []
+    monkeypatch.setattr(coursesmod, "popup_menu", lambda anchor, th, items, x, y: shown.append(items))
+    monkeypatch.setattr(page, "ask_semester", lambda name, current: 3)
+    page.course_menu("lms:3", 10, 10)
+    label, fn = shown[-1][0][:2]
+    assert label == "Set semester…"
+    fn()
+    new = root / "UIT_lms/Semester 3/CST-3115/Lecture/CST-3115.pdf"
+    assert _pump_until(app, lambda: new.exists() and app.terms["lms:CST-3115"][1:] == (3, "you"))
+    assert not (root / "UIT_lms/Semester 5").exists()
+    assert {r["id"]: r for r in page.table.rows}["lms:3"]["sem"] == "Semester 3"
+    app.cfg["layout"] = 2
+    page.course_menu("lms:3", 10, 10)
+    assert [it[:2] for it in shown[-1]] == [("Reorganize your folder first", None)]
+
+
+def test_current_semester_shifts_automatic_courses(app):
+    root = _terms_world(app)
+    app.set_current_semester(6)                              # was 5 (latest automatic course)
+    assert _pump_until(app, lambda: (root / "UIT_lms/Semester 6/CST-3115/Lecture/CST-3115.pdf").exists()
+                       and not app.state["busy"])
+    assert (root / "Archive/Semester 2/CST-1101/Lecture/CST-1101.pdf").exists()
+    assert (root / "Archive/Semester 4/CST-2402/Lecture/CST-2402.pdf").exists()   # set by hand: stays
+    assert app.cfg["current_semester"] == 6
+
+
+def test_settings_shows_timeline(app):
+    _terms_world(app)
+    app.refresh_terms()
+    page = app.pages["settings"]
+    assert _pump_until(app, lambda: page.timeline_rows)
+    texts = [t for t in page.timeline_rows]
+    assert texts[0].startswith("Semester 1") and "CST-1101" in texts[0]
+    assert texts[-1].startswith("Semester 5") and "CST-3115" in texts[-1]
+    assert "(you)" in texts[1]                               # CST-2402 was set by hand
 
 
 def test_type_menu_waits_while_busy(app, monkeypatch):

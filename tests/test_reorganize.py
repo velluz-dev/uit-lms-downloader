@@ -1,3 +1,4 @@
+import functools
 import json
 import threading
 
@@ -6,6 +7,10 @@ import pytest
 import uitlms.reorganize as reorg
 from uitlms.config import DEFAULT_CONFIG
 from uitlms.db import open_db
+
+# These cover the move into layout 2 (Semester/Course/Type), which layout 3 reuses.
+plan2 = functools.partial(reorg.plan_moves, target=2)
+needs2 = functools.partial(reorg.needs_reorganize, target=2)
 
 AI_OLD = "LMS Archive/CST-4104 Artificial Intelligence - 2026S2D - CST-4104 Artificial Intelligence"
 DF_OLD = "LMS Archive/CST-1401-D - CST-1401_Digital Fundamentals of Computer Systems"
@@ -41,7 +46,7 @@ def world(tmp_path):
                "dup_of) VALUES('archive','mod:5:/AI copy.pdf',?,'Lectures','02 Tutorials','AI copy',"
                "'AI copy.pdf',NULL,'duplicate',?)", (AI_OLD, ai_rel))
     db.execute("INSERT INTO local_hashes VALUES(?, 'h', 2, 0)", (ai_rel,))
-    db.execute("INSERT INTO courses VALUES('archive', 1, ?, 'CST-4104 Artificial Intelligence - 2026S2D',"
+    db.execute("INSERT INTO courses(site, id, folder, shortname, fullname) VALUES('archive', 1, ?, 'CST-4104 Artificial Intelligence - 2026S2D',"
                " 'CST-4104 Artificial Intelligence')", (AI_OLD,))
     db.execute("INSERT INTO assignments VALUES('archive', 9, ?, 'A1', 0, 0, 0, '')", (AI_OLD,))
     db.commit()
@@ -56,7 +61,7 @@ def by_key(moves):
 
 def test_plan_maps_old_to_new(world):
     root, db, cfg, _ = world
-    moves = by_key(reorg.plan_moves(root, db, cfg))
+    moves = by_key(plan2(root, db, cfg))
     assert moves["mod:1:/AI.pdf"].new_rel == f"{AI_NEW}/Tutorials/AI.pdf"
     assert moves["mod:1:/AI.pdf"].category == "Tutorials"
     assert moves["mod:2:/color.pl"].new_rel == f"{AI_NEW}/Lectures/Prolog Materials (SW, note)/color.pl"
@@ -66,7 +71,7 @@ def test_plan_maps_old_to_new(world):
 
 def test_apply_moves_files_and_updates_db(world):
     root, db, cfg, mine = world
-    counts = reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    counts = reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     assert counts["moved"] == 4 and counts["skipped"] == 0
     rels = {r["key"]: r["rel_path"] for r in db.execute("SELECT key, rel_path FROM files")}
     for key, rel in rels.items():
@@ -88,7 +93,7 @@ def test_apply_moves_files_and_updates_db(world):
 
 def test_clash_gets_suffix(world):
     root, db, cfg, _ = world
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     t = root / DF_NEW / "Tutorials"
     assert sorted(p.name for p in t.iterdir()) == ["Tutorial_1 (2).pdf", "Tutorial_1.pdf"]
     assert {p.read_bytes() for p in t.iterdir()} == {b"t1", b"t1b"}
@@ -103,7 +108,7 @@ def test_locked_file_skipped(world, monkeypatch):
             raise PermissionError("in use")
         real(src, dst)
     monkeypatch.setattr(reorg, "_move", fake)
-    counts = reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    counts = reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     assert counts["skipped"] == 1 and counts["moved"] == 3
     rel = db.execute("SELECT rel_path FROM files WHERE key='mod:1:/AI.pdf'").fetchone()[0]
     assert rel == f"{AI_OLD}/Lectures/02 Tutorials/AI.pdf" and (root / rel).exists()
@@ -112,7 +117,7 @@ def test_locked_file_skipped(world, monkeypatch):
 def test_stop_midway_consistent(world):
     root, db, cfg, _ = world
     stop = threading.Event()
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None,
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None,
                       progress=lambda d, t: stop.set(), stop=stop)
     rows = db.execute("SELECT rel_path FROM files WHERE rel_path IS NOT NULL").fetchall()
     assert all((root / r[0]).exists() for r in rows)
@@ -121,10 +126,10 @@ def test_stop_midway_consistent(world):
 
 def test_needs_reorganize(world, tmp_path):
     root, db, cfg, _ = world
-    assert reorg.needs_reorganize(root, cfg) == 4
+    assert needs2(root, cfg) == 4
     cfg["layout"] = 2
-    assert reorg.needs_reorganize(root, cfg) == 0
-    assert reorg.needs_reorganize(tmp_path / "empty", {"layout": 1}) == 0
+    assert needs2(root, cfg) == 0
+    assert needs2(tmp_path / "empty", {"layout": 1}) == 0
 
 
 def test_resume_handles_only_leftovers(world, monkeypatch):
@@ -132,13 +137,13 @@ def test_resume_handles_only_leftovers(world, monkeypatch):
     real = reorg._move
     monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
                         if s.name == "AI.pdf" else real(s, d))
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
-    assert reorg.needs_reorganize(root, cfg) == 1                  # only AI.pdf is left
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
+    assert needs2(root, cfg) == 1                  # only AI.pdf is left
     monkeypatch.setattr(reorg, "_move", real)
-    left = reorg.plan_moves(root, db, cfg, only_old=True)
+    left = plan2(root, db, cfg, only_old=True)
     assert [m.key for m in left] == ["mod:1:/AI.pdf"]
     reorg.apply_moves(root, db, left, log=lambda m: None)
-    assert reorg.needs_reorganize(root, cfg) == 0
+    assert needs2(root, cfg) == 0
 
 
 def test_resume_keeps_moodle_folder_for_current_site(world, monkeypatch):
@@ -153,9 +158,9 @@ def test_resume_keeps_moodle_folder_for_current_site(world, monkeypatch):
     real = reorg._move
     monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
                         if s.name == "a.pdf" else real(s, d))
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     monkeypatch.setattr(reorg, "_move", real)
-    left = by_key(reorg.plan_moves(root, db, cfg, only_old=True))["mod:7:/a.pdf"]
+    left = by_key(plan2(root, db, cfg, only_old=True))["mod:7:/a.pdf"]
     assert left.sub == ["Week3 Pack"]
     assert left.new_rel.endswith("03 Search/Week3 Pack/a.pdf")
 
@@ -192,7 +197,7 @@ class _FailingDB:
 def test_db_failure_moves_file_back(world):
     root, db, cfg, _ = world
     old = f"{AI_OLD}/Lectures/02 Tutorials/AI.pdf"
-    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), reorg.plan_moves(root, db, cfg),
+    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), plan2(root, db, cfg),
                                log=lambda m: None)
     assert counts["failed"] == 1 and counts["moved"] == 3
     assert (root / old).exists()
@@ -210,7 +215,7 @@ def test_failed_move_back_is_logged_not_raised(world, monkeypatch):
         real(src, dst)
     monkeypatch.setattr(reorg, "_move", fake)
     logs = []
-    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), reorg.plan_moves(root, db, cfg),
+    counts = reorg.apply_moves(root, _FailingDB(db, "mod:1:/AI.pdf"), plan2(root, db, cfg),
                                log=logs.append)
     assert counts["failed"] == 1 and counts["moved"] == 3
     new = f"{AI_NEW}/Tutorials/AI.pdf"
@@ -225,15 +230,15 @@ def test_locked_file_leaves_no_empty_folders(world, monkeypatch):
     real = reorg._move
     monkeypatch.setattr(reorg, "_move", lambda s, d: (_ for _ in ()).throw(PermissionError())
                         if s.name == "AI.pdf" else real(s, d))
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     assert not (root / AI_NEW / "Tutorials").exists()
 
 
 def test_replanning_moved_files_changes_nothing(world):
     root, db, cfg, _ = world
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
-    assert reorg.plan_moves(root, db, cfg) == []                    # default: only old-layout files
-    again = by_key(reorg.plan_moves(root, db, cfg, only_old=False))
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
+    assert plan2(root, db, cfg) == []                    # default: only old-layout files
+    again = by_key(plan2(root, db, cfg, only_old=False))
     assert again["mod:2:/color.pl"].sub == ["Prolog Materials (SW, note)"]
     assert all(m.new_rel == m.old_rel for m in again.values())
 
@@ -242,5 +247,5 @@ def test_sorting_keeps_content_hash(world):
     root, db, cfg, _ = world
     db.execute("UPDATE files SET sha256='abc' WHERE key='mod:1:/AI.pdf'")
     db.commit()
-    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    reorg.apply_moves(root, db, plan2(root, db, cfg), log=lambda m: None)
     assert db.execute("SELECT sha256 FROM sorting WHERE key='mod:1:/AI.pdf'").fetchone()[0] == "abc"

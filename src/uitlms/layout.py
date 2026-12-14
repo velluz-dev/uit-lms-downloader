@@ -1,8 +1,45 @@
-"""Where a file goes: Semester / Course / Type / [topic] / [Moodle folder] / file."""
+"""Where a file goes.
+
+Layout 2: Semester N / CODE Name / Type / [topic] / [Moodle folder] / file
+Layout 3: UIT_lms|Archive / Semester N / CODE / Lecture|Tuto|... / [topic] / [Moodle folder] / file
+"""
 
 import re
 
-from .naming import safe_name
+from .naming import safe_name, semester_of
+
+# Layout 3: one top folder per site, and short type folder names. Only paths use these;
+# the stored category names (database, filters, index.html) stay as they are.
+SITE_DIRS = {"lms": "UIT_lms", "archive": "Archive"}
+TYPE_DIRS = {"Lectures": "Lecture", "Tutorials": "Tuto", "Assignments": "Assignment",
+             "Tests": "Test", "Reference Books": "Ref_book", "Others": "other"}
+OTHER_SEMESTER = "Other"
+_DIR3_RE = re.compile(r"^(?:%s)/(?:Semester (\d+)|%s)(?:/|$)"
+                      % ("|".join(map(re.escape, SITE_DIRS.values())), OTHER_SEMESTER))
+
+
+def course_dir3(site: str, name: str, semester) -> str:
+    """'UIT_lms/Semester 5/CST-3115': a course's folder in layout 3."""
+    sem = f"Semester {semester}" if semester else OTHER_SEMESTER
+    return f"{SITE_DIRS[site]}/{sem}/{name}"
+
+
+def layout_of(rel: str) -> int:
+    """Which layout a stored path (or course folder) is in: 1, 2 or 3."""
+    if rel.split("/", 1)[0] in SITE_DIRS.values():
+        return 3
+    if rel.startswith(("Semester ", "Other courses/")):
+        return 2
+    return 1
+
+
+def dir_semester(course: str):
+    """The semester a course folder string stands for. Layout 3 says it in the folder
+    ('UIT_lms/Semester 5/CST-3115'); older folders fall back to the code's first digit."""
+    m = _DIR3_RE.match(course or "")
+    if m:
+        return int(m.group(1)) if m.group(1) else None
+    return semester_of(course)
 
 # Words that name a type of material. "weak" words only count when nothing stronger
 # is there: "Lab Test" is a test, "Lecture Slide" a lecture, "Lab Practices" a tutorial.
@@ -62,9 +99,12 @@ def section_dir(week: str):
 
 
 def target_rel(course_dir: str, category: str, week: str, sub: list, filename: str,
-               root_len: int, max_len: int = 235) -> str:
+               root_len: int, max_len: int = 235, layout: int = 2) -> str:
     """Relative path (with /) for a file. Keeps the whole path under max_len characters,
-    shortening the topic, then the Moodle folder, then the file name; never the course."""
+    shortening the topic, then the Moodle folder, then the file name; never the course.
+    Layout 3 names the type folder with TYPE_DIRS."""
+    if layout >= 3:
+        category = TYPE_DIRS.get(category, category)
     sec = section_dir(week)
     subs = [safe_name(x, 60) for x in sub if x]
     if len(subs) > 1:

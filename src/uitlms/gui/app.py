@@ -13,18 +13,19 @@ from pathlib import Path
 from tkinter import messagebox
 
 from ..config import DEFAULT_CONFIG, load_config, save_config
-from ..constants import APP_NAME, SITES
-from ..db import open_db
+from ..constants import APP_NAME, SITES, STATE_DIR
+from ..db import load_terms, open_db, save_term
 from ..credentials import delete_login, delete_password, keyring_ok, load_login, load_password
 from ..index_page import write_index
 from ..layout import target_rel
 from ..moodle import connect, has_login
-from ..naming import unique_path
+from ..naming import course_semester, unique_path
 from ..notifications import notify
 from ..paths import resource_dir
 from ..pending import list_waiting, set_decisions
-from ..reorganize import _prune, apply_moves, needs_reorganize, plan_moves
+from ..reorganize import _prune, apply_moves, finish_layout, needs_reorganize, plan_moves
 from ..scheduler import schedule_daily, unschedule_daily
+from ..semesters import course_key, current_semester, latest_semester, shift_semesters
 from ..sync import Syncer
 from .dashboard import dashboard_data
 from .theme import ICONS, Theme, enable_dpi_awareness, resolve_mode
@@ -48,6 +49,7 @@ class App:
         self.waiting_loaded = False
         self._busy_jobs = 0              # worker jobs running; busy while any is
         self.layout_pending = 0          # files waiting for the one-time folder move
+        self.terms = {}                  # layout 3: course key -> (active, semester, source)
         self._owns_root = root is None
         self.win = root if root is not None else tk.Tk()
         self.win.title(APP_NAME)
@@ -186,6 +188,7 @@ class App:
         self.select_tab("home")
         self.refresh_dashboard()
         self.refresh_layout()
+        self.refresh_terms()
         self.reload_waiting()
         if any(has_login(s) for s in SITES):
             self.in_thread(self.load_courses)
@@ -319,6 +322,38 @@ class App:
         n = d["waiting"]
         self.tabs.set_text("queue", f"Queue ({n})" if n else "Queue")
         self.pages["home"].apply(d)
+
+    def layout(self) -> int:
+        return int(self.cfg.get("layout") or 1)
+
+    def refresh_terms(self):
+        """Reload each course's semester (layout 3) for the Courses and Settings tabs."""
+        root = self.root_dir()
+
+        def query():
+            if not (root / STATE_DIR / "state.db").exists():
+                return {}
+            db = open_db(root)
+            try:
+                return load_terms(db)
+            finally:
+                db.close()
+        self.bg(query, self._apply_terms)
+
+    def _apply_terms(self, terms):
+        if isinstance(terms, Exception):
+            return
+        self.terms = terms
+        self.pages["courses"].set_courses(self.state["courses"])
+        self.pages["settings"].show_timeline(terms)
+
+    def semester_of(self, site, crs):
+        """A course's semester for the Courses tab: worked out from upload dates in layout 3
+        (None until the first sync has seen it), else the code's first digit."""
+        if self.layout() >= 3:
+            got = self.terms.get(course_key(site, crs.get("shortname"), crs.get("fullname")))
+            return got[1] if got else None
+        return course_semester(crs)
 
     def reload_waiting(self):
         root = self.root_dir()
@@ -457,13 +492,14 @@ class App:
             sy = Syncer(self.cfg, log=self.log, progress=lambda d, t: self.q.put(("prog", (d, t))),
                         stop_flag=self.stop)
             sy.run()
-            left = needs_reorganize(self.root_dir(), {"layout": 1}) if sy.layout2 else 0
+            left = needs_reorganize(self.root_dir(), {"layout": 1}) if sy.layout >= 3 else 0
             if left:                        # old-layout files: ask again, never move silently
                 self.q.put(("call", lambda: self._apply_layout(left)))
 
             def after():
                 self.refresh_dashboard()
                 self.refresh_accounts()
+                self.refresh_terms()
                 if sy.new_pending:
                     self.reload_waiting()
                     self.select_tab("queue")
@@ -474,8 +510,8 @@ class App:
 
     # ================================================================ folder layout
     def refresh_layout(self):
-        """Offer the one-time move into Semester / Course / Type folders, if needed."""
-        if int(self.cfg.get("layout") or 1) >= 2:
+        """Offer the one-time move into UIT_lms / Archive > Semester > course folders."""
+        if self.layout() >= 3:
             return
         root, cfg = self.root_dir(), dict(self.cfg)
         self.bg(lambda: needs_reorganize(root, cfg), self._apply_layout)
@@ -484,8 +520,9 @@ class App:
         if isinstance(n, Exception):
             return
         if not n:                       # nothing downloaded yet: start in the new layout
-            self.cfg["layout"] = 2
-            self.save_cfg()
+            if self.layout() < 3:
+                finish_layout(self.cfg)
+                self.save_cfg()
             return
         self.layout_pending = n
         self.pages["home"].show_layout_banner(n)
@@ -525,17 +562,81 @@ class App:
                     self.log("Stopped. Files not moved yet stay where they were.")
                     self.refresh_layout()
                     return
-                self.cfg["layout"] = 2
+                finish_layout(self.cfg)
                 self.save_cfg()
-                msg = f"Done: {counts['moved']} file(s) moved into the new folders."
-                if counts["skipped"]:
-                    msg += (f" {counts['skipped']} were open in another program and will be "
-                            "moved after the next sync.")
-                self.log(msg)
+                self._log_moved(counts)
                 self.refresh_dashboard()
+                self.refresh_terms()
                 self.reload_waiting()
             self.q.put(("call", after))
         self.in_thread(work)
+
+    def _log_moved(self, counts):
+        msg = f"Done: {counts['moved']} file(s) moved into the new folders."
+        if counts["skipped"]:
+            msg += (f" {counts['skipped']} were open in another program and will be "
+                    "moved after the next sync.")
+        self.log(msg)
+
+    def _relayout(self, change, note):
+        """Worker: change(db) updates semesters, then every file whose folder changed moves.
+        Stored sort decisions are reused, so files aren't read again."""
+        root = self.root_dir()
+        self.stop.clear()
+
+        def work():
+            db = open_db(root)
+            try:
+                change(db)
+                db.commit()
+                if self.layout() >= 3 and (root / STATE_DIR / "state.db").exists():
+                    self.log(note)
+                    moves = plan_moves(root, db, self.cfg, only_old=False, stop=self.stop)
+                    counts = apply_moves(root, db, moves, self.log,
+                                         progress=lambda d, t: self.q.put(("prog", (d, t))),
+                                         stop=self.stop)
+                    write_index(root, db)
+                    self._log_moved(counts)
+            finally:
+                db.close()
+
+            def after():
+                self.refresh_terms()
+                self.refresh_dashboard()
+            self.q.put(("call", after))
+        self.in_thread(work)
+
+    def set_semester(self, site, crs, semester: int):
+        """The student's own semester for a course: it always wins, and its files move."""
+        if self.state["busy"]:
+            self.log("Wait until the sync finishes, then try again.")
+            return
+        ck = course_key(site, crs.get("shortname"), crs.get("fullname"))
+        old = self.terms.get(ck)
+        active = old[0] if old else int(crs.get("startdate") or 0) or None
+
+        def change(db):
+            save_term(db, ck, active, int(semester), "you")
+        self._relayout(change, f"Moving {ck.split(':', 1)[1]} to Semester {semester}…")
+
+    def set_current_semester(self, n):
+        """Settings: the semester the student is in now. Changing it shifts every course
+        numbered from upload dates by the same amount; courses set by hand stay."""
+        if self.state["busy"]:
+            self.log("Wait until the sync finishes, then try again.")
+            return
+        before = current_semester(self.cfg)
+        self.cfg["current_semester"] = int(n) if n else None
+        self.save_cfg()
+        if not n:
+            return
+
+        def change(db):
+            terms = load_terms(db)
+            old = before or latest_semester(terms)
+            for ck, sem in shift_semesters(terms, int(n) - old if old else 0).items():
+                save_term(db, ck, terms[ck][0], sem, "time")
+        self._relayout(change, f"Current semester is now {n}: renumbering semesters…")
 
     def set_type(self, site, key, category):
         """Move one file to another type folder and remember the student's choice."""
@@ -556,7 +657,7 @@ class App:
                 sub = json.loads(got["sub"]) if got and got["sub"] else []
                 old = root / r["rel_path"]
                 want = root / target_rel(r["course"], category, r["week"] or "", sub, old.name,
-                                         len(str(root)))
+                                         len(str(root)), layout=self.layout())
                 rel = r["rel_path"]
                 if want != old:
                     want = unique_path(want)

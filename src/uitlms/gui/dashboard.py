@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..constants import STATE_DIR
 from ..db import open_db
-from ..naming import semester_of
+from ..layout import dir_semester
 
 
 def _system_theme() -> str:
@@ -36,7 +36,7 @@ def dashboard_data(root: Path, semester=None) -> dict:
     db = open_db(root)
 
     def ok(course):
-        sem = semester_of(course)
+        sem = dir_semester(course)        # 'UIT_lms/Semester 5/CST-3115' -> 5
         out["semesters"].add(sem if sem is not None else "other")
         if semester is None:
             return True

@@ -261,7 +261,7 @@ class HomePage(tk.Frame):
 
     def show_layout_banner(self, n):
         self.layout_var.set(f"New folder layout: move your {_plural(n, 'file')} into "
-                            "Semester / Course / Type folders?")
+                            "UIT_lms / Archive > Semester > course folders?")
         self.layout_banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
 
     def hide_layout_banner(self):

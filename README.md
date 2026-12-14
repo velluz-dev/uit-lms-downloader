@@ -6,16 +6,18 @@ A small desktop app that runs only on your laptop. It downloads your **lectures,
 
 ```
 UIT-LMS/
-├── Semester 4/
-│   ├── CST-4104 Artificial Intelligence/
-│   │   ├── Lectures/Chapter 3 Search/Lecture 3.pdf
-│   │   ├── Tutorials/Tutorial 2.pdf
-│   │   ├── Assignments/Assignment 1 - Search agents/assignment1.pdf
-│   │   ├── Tests/Midterm 2026.pdf
-│   │   └── Reference Books/AIMA 4th edition.pdf   ← only after you say yes
-│   └── CST-4105 Enterprise Applications Development using Java/
-├── Semester 3/             ← old semesters (from LMS Archive) sit next to the new ones
-├── Other courses/          ← codes without a semester digit, e.g. E-1101
+├── UIT_lms/                ← lms.uit.edu.mm
+│   └── Semester 5/         ← your own semester, worked out from upload dates
+│       ├── CST-3115/
+│       │   ├── Lecture/Chapter 3 Search/Lecture 3.pdf
+│       │   ├── Tuto/Tutorial 2.pdf
+│       │   ├── Assignment/Assignment 1 - Search agents/assignment1.pdf
+│       │   ├── Test/Midterm 2026.pdf
+│       │   ├── Ref_book/AIMA 4th edition.pdf   ← only after you say yes
+│       │   └── other/
+│       └── CST-3201/
+├── Archive/                ← lms-archive.uit.edu.mm: your earlier semesters
+│   ├── Semester 1/ … Semester 4/
 └── index.html              ← upload times, assignment due dates, quiz times, reference-book sources
 ```
 
@@ -43,8 +45,8 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
   - **Upcoming deadlines**: assignments and quizzes, with red meaning due within 3 days. Double-click one to open it on the LMS.
   - **Semester ▾** (top right) shows a single semester.
   - **Show activity log** displays the details.
-- **Courses:** tick the **semesters** you want. The semester is the first digit of the course code: CST-**1**401 = Semester 1, CS-**1**024 = Semester 1, CST-**4**105 = Semester 4. Other codes (e.g. E-1101) count as **Other**. Unticked semesters are greyed out and skipped. When a new semester shows up on the LMS (say Semester 5), it is ticked and synced automatically. Click a course's ☑ box to include or exclude just that course.
-- **Queue:** big zips, .exe files and reference books waiting for your OK, with where each came from. Select rows, click **Download** or **Skip**, then **Save & download**.
+- **Courses:** tick the **semesters** you want. A course's semester is *your* semester when you took it, worked out from when its files were uploaded (see [Semesters](#semesters)). Unticked semesters are greyed out and skipped. When a new semester shows up (say Semester 6), it is ticked and synced automatically. Click a course's ☑ box to include or exclude just that course. Right-click a course → **Set semester…** if the app got it wrong.
+- **Queue:** big zips, .exe files and reference books waiting for your OK, with where each came from. Click a file's choice to switch it between **Download**, **Skip** and **Ask later**, then click **Save choices** (see below).
 - **Settings:**
   - Accounts
   - Download folder (default `Documents\UIT-LMS`)
@@ -52,6 +54,7 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
   - Notifications, with **Send test notification**
   - Size limits for asking
   - Appearance
+  - Semesters: the semester you're in now, and the semesters the app found (which courses, roughly when)
   - About
 
 ## How your password is protected
@@ -90,7 +93,13 @@ These are **never** downloaded automatically:
 | zip / rar / 7z bigger than **30 MB** (e.g. tutorial starter code, lecture-video zips) | Big downloads |
 | Any file bigger than **300 MB** | Big downloads |
 
-After a sync, the app switches to the **Queue** tab. It shows each file's **source** (course › week › LMS activity), upload time, size and why it's asking. Double-click a row to switch it between **Download / Skip / Ask later**, then click **Save & download**. The app remembers each choice, so it won't ask about the same file again. To change your mind later, open the **Queue** tab.
+After a sync, the app switches to the **Queue** tab. It shows each file's **source** (course › week › LMS activity), upload time, size and why it's asking. For each file, pick:
+
+- **Download**: get it on this PC.
+- **Skip**: don't download it. You can change this in the Queue later.
+- **Ask later**: keep it in the Queue and decide another time.
+
+Click a file's choice to change it. To change many at once, select rows (Ctrl+click, Shift+click or Ctrl+A) and use the buttons at the bottom; with nothing selected they say "… all" and change every row. Changed rows are marked **Not saved** until you click **Save choices**, which first shows what will happen (how many files download and how big they are, how many are skipped, how many stay for later) and asks you to confirm. The app remembers each choice, so it won't ask about the same file again.
 
 With daily auto-sync, these files wait, and a notification tells you how many need your OK.
 
@@ -113,15 +122,42 @@ If nothing appears, check *Windows Settings → System → Notifications* and ma
 
 ## Where files go
 
-Every file is saved as **`Semester N\Course\Type\Topic\file`**:
+Every file is saved as **`Site\Semester N\Course\Type\Topic\file`**:
 
-- **Semester** comes from the course code (CST-**4**104 → Semester 4). Courses from
-  lms.uit.edu.mm and the LMS Archive share the same semester folders.
-- **Course** is the short code and name, e.g. `CST-4104 Artificial Intelligence`, even when the
-  LMS name is longer or has tags like `2026S2D` or `SEM-II`.
-- **Type** is one of Lectures, Tutorials, Assignments, Tests, Reference Books, Others.
+- **Site** is `UIT_lms` (lms.uit.edu.mm) or `Archive` (the LMS Archive).
+- **Semester** is your own semester number (see below), or `Other` if it isn't known yet.
+- **Course** is just the course code, e.g. `CST-3115`. A course without a code uses its
+  short name. Each course has one folder per site, and it doesn't change between syncs.
+- **Type** is `Lecture`, `Tuto`, `Assignment`, `Test`, `Ref_book` or `other`. (The app,
+  `index.html` and the filters still call them Lectures, Tutorials, and so on.)
 - **Topic** is the LMS section name ("07 Relations"). It is left out when the section name
   only repeats the type, like "02 Tutorials" or "Lecture Slides".
+- A teacher's **Moodle folder** keeps its own folder inside the type folder.
+- Paths stay under 235 characters: a long topic is shortened first, then the Moodle folder
+  name, then the file name. The course folder is never shortened.
+
+## Semesters
+
+The first digit of a course code is the **year**, not your semester: CST-3115 is a year-3
+course, but for you it's Semester 5. And teachers reuse course pages every year. So the app
+works out each course's semester from **when its files were uploaded**:
+
+- A course's time is when most of its recent files were uploaded. A single file uploaded long
+  after the rest, or old files left on a reused page, don't count. If the LMS gives the course
+  a later start date, that wins.
+- Courses close in time (less than about 2½ months apart) are one semester. Semesters are
+  numbered from your oldest (Semester 1) to the newest, across both sites.
+- Once a course has a semester, it keeps it. A new course joins the semester of a course from
+  around the same time, or starts the next one.
+- On the very first sync the app reads every course on both sites first, so it can number
+  them all together. That sync takes a little longer.
+
+To correct it:
+
+- **Settings → Semesters → I'm in semester**: type your current semester and click **Save**.
+  Every course is renumbered to match, and its folder moves.
+- **Courses tab → right-click a course → Set semester…** fixes one course. Your choice always
+  wins, and its files move right away.
 
 ## How files are sorted into Lectures / Assignments / Tutorials / Tests
 
@@ -156,10 +192,18 @@ that folder at once, and the app remembers your choice, so later syncs never mov
 
 ## Moving files saved by an older version
 
-If you used the app before this update, a blue bar on **Home** offers to move your existing files into the
-new folders. Click **Reorganize** (or **Not now**). It moves files only inside your download
-folder, never deletes anything, and writes every move to `UIT-LMS\.uitlms\reorganize-log.txt`.
-You can stop it any time and click **Reorganize** again later to finish.
+If you used the app before this update, a blue bar on **Home** asks: *"New folder layout: move
+your N files into UIT_lms / Archive > Semester > course folders?"* Click **Reorganize** (or
+**Not now**; until you say yes, new files keep going into the old folders).
+
+- It works out every course's semester from what's already in its database, then moves files
+  only inside your download folder. Files you added yourself are never touched, nothing is
+  deleted, and only folders left empty are removed.
+- Every move is written to `UIT-LMS\.uitlms\reorganize-log.txt`.
+- A file that's open in another program is skipped and moved next time.
+- You can stop it any time and click **Reorganize** again later to finish.
+- Your semester ticks on the Courses tab start over afterwards, because the old numbers came
+  from course codes and meant something else.
 
 ## Files the app creates
 

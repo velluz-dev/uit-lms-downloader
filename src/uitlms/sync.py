@@ -11,9 +11,9 @@ from pathlib import Path
 from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
 from .config import save_config
-from .db import open_db, stable_course_dir
+from .db import load_terms, open_db, save_term, stable_course_dir
 from .index_page import write_index
-from .layout import target_rel
+from .layout import course_dir3, target_rel
 from .moodle import Moodle, MoodleError, clean_url, connect, has_login
 from .naming import (
     categorize,
@@ -31,6 +31,13 @@ from .naming import (
 )
 from .notifications import notify_summary
 from .reader import read_doc
+from .semesters import active_time, assign_semesters, course_key, course_name, current_semester
+
+
+def _upload_times(sections) -> list:
+    return [f.get("timecreated") or f.get("timemodified") or 0
+            for sec in sections or [] for mod in sec.get("modules", []) or []
+            for f in mod.get("contents") or [] if f.get("type") == "file"]
 
 
 class Syncer:
@@ -40,7 +47,9 @@ class Syncer:
         self.progress = progress or (lambda done, total: None)
         self.stop_flag = stop_flag or threading.Event()
         self.root = Path(cfg["root"]).expanduser()
-        self.layout2 = int(cfg.get("layout") or 1) >= 2   # Semester/Course/Type folders
+        self.layout = int(cfg.get("layout") or 1)
+        self.layout2 = self.layout >= 2        # Semester/Course/Type folders (2 or 3)
+        self._sections = {}                    # (site, course id) -> course contents, or None
         self.changes = []       # (kind, rel_path, note)
         self.counts = {"new": 0, "updated": 0, "duplicate": 0, "unchanged": 0,
                        "waiting": 0, "skipped": 0, "failed": 0}
@@ -85,26 +94,93 @@ class Syncer:
             self.log(f"Checked {scanned} file(s) already in your folder for duplicates.")
 
     # ---- collecting items from Moodle -----------------------------------
-    def _collect(self, m: Moodle, site: str, courses: list, db) -> list:
+    @staticmethod
+    def _save_course(db, site, c) -> str:
+        """Remember the course (with its Moodle start date); returns its layout-1 folder."""
+        cdir = course_folder(c)
+        if SITES[site]["folder"]:
+            cdir = f"{SITES[site]['folder']}/{cdir}"
+        db.execute("INSERT OR REPLACE INTO courses(site, id, folder, shortname, fullname, startdate) "
+                   "VALUES(?,?,?,?,?,?)", (site, c["id"], cdir, c.get("shortname"),
+                                           c.get("fullname"), c.get("startdate") or None))
+        return cdir
+
+    def _sections_for(self, m: Moodle, site: str, c) -> list:
+        """A course's contents, read from Moodle once per sync. None if it can't be read."""
+        k = (site, c["id"])
+        if k not in self._sections:
+            try:
+                self._sections[k] = m.call("core_course_get_contents", courseid=c["id"])
+            except MoodleError as e:
+                self.log(f"  ! {c.get('shortname')}: can't read course ({e})")
+                self._sections[k] = None
+        return self._sections[k]
+
+    def _plan_terms(self, db, conns):
+        """Layout 3: each listed course's (course key, semester). Courses seen before keep
+        their stored semester; new ones are worked out from their files' upload times.
+        On the very first sync every course on every site is read first, so all of them
+        are numbered together. Returns None if stopped."""
+        now = int(time.time())
+        known = load_terms(db)
+        groups = {}
+        for site, m, courses in conns:
+            for c in courses:
+                self._save_course(db, site, c)
+                ck = course_key(site, c.get("shortname"), c.get("fullname"))
+                groups.setdefault(ck, []).append((site, m, c))
+        db.commit()
+        new = [k for k in groups if k not in known]
+        if new:
+            self.log("Working out your semesters from upload dates…" if not known else
+                     f"Working out the semester of {len(new)} new course(s)…")
+            actives, weak, read_ok = {}, set(), set()
+            for k in new:
+                times, starts, failed = [], [], False
+                for site, m, c in groups[k]:
+                    if self.stop_flag.is_set():
+                        return None
+                    secs = self._sections_for(m, site, c)
+                    if secs is None:
+                        failed = True
+                        continue
+                    times += _upload_times(secs)
+                    if c.get("startdate"):
+                        starts.append(int(c["startdate"]))
+                start = max(starts) if starts else None
+                actives[k] = active_time(times, start, now)
+                if not any(times) and not start:
+                    weak.add(k)
+                if not failed:
+                    read_ok.add(k)
+            sems = assign_semesters(actives, {k: v[:2] for k, v in known.items()},
+                                    current_semester(self.cfg), now, weak)
+            for k, sem in sems.items():
+                known[k] = (actives[k], sem, "time")
+                if k in read_ok:            # a course that couldn't be read is tried again
+                    save_term(db, k, actives[k], sem, "time")
+            db.commit()
+            for sem in sorted(set(sems.values())):
+                names = sorted(course_name(k) for k, s in sems.items() if s == sem)
+                self.log(f"  Semester {sem}: {', '.join(names)}")
+        return {(site, c["id"]): (k, known[k][1]) for k, lst in groups.items() for site, _, c in lst}
+
+    def _collect(self, m: Moodle, site: str, courses: list, db, dirs=None) -> list:
+        """dirs (layout 3): {course id: course folder}, worked out before anything is saved."""
         items = []
-        prefix = SITES[site]["folder"]
         cm_week = {}
         course_dir_by_id = {}
         for c in courses:
             if self.stop_flag.is_set():
                 break
-            cdir = course_folder(c)
-            if prefix:
-                cdir = f"{prefix}/{cdir}"
-            db.execute("INSERT OR REPLACE INTO courses VALUES(?,?,?,?,?)",
-                       (site, c["id"], cdir, c.get("shortname"), c.get("fullname")))
-            if self.layout2:
+            cdir = self._save_course(db, site, c)
+            if dirs is not None:
+                cdir = dirs[c["id"]]
+            elif self.layout2:
                 cdir = stable_course_dir(db, c.get("shortname"), c.get("fullname"))
             course_dir_by_id[c["id"]] = cdir
-            try:
-                sections = m.call("core_course_get_contents", courseid=c["id"])
-            except MoodleError as e:
-                self.log(f"  ! {c.get('shortname')}: can't read course ({e})")
+            sections = self._sections_for(m, site, c)
+            if sections is None:
                 continue
             db.commit()
             n_before = len(items)
@@ -383,7 +459,8 @@ class Syncer:
 
     def _target2(self, it, category) -> Path:
         return self.root / target_rel(it["course"], category, it["week"], list(it["sub"]),
-                                      it["filename"], len(str(self.root)), self.MAX_PATH_LEN)
+                                      it["filename"], len(str(self.root)), self.MAX_PATH_LEN,
+                                      layout=self.layout)
 
     def _ask_reason(self, it):
         """Return why this file needs the user's OK before downloading, or None."""
@@ -435,6 +512,7 @@ class Syncer:
             if not sites:
                 self.log("Not logged in to any site yet.")
                 return {"error": "not logged in"}
+            conns = []                  # (site, Moodle, every course you're enrolled in)
             for site in sites:
                 self.log(f"{SITES[site]['label']}: reading your courses…")
                 try:
@@ -446,8 +524,20 @@ class Syncer:
                 except Exception as e:
                     self.log(f"{SITES[site]['label']}: error: {e}")
                     continue
+                conns.append((site, m, courses))
+            terms = {}
+            if self.layout >= 3:        # semesters (and so course folders) before any item
+                terms = self._plan_terms(db, conns)
+                if terms is None:
+                    self.log("Stopped.")
+                    conns = []
+            for site, m, courses in conns:
+                if self.layout >= 3:
+                    sem_of = lambda c, site=site: terms[(site, c["id"])][1]   # noqa: E731
+                else:
+                    sem_of = course_semester
                 seen = json.dumps(self.cfg.get("semesters_seen"), sort_keys=True)
-                new = note_new_semesters(self.cfg, site, {course_semester(c) for c in courses})
+                new = note_new_semesters(self.cfg, site, {sem_of(c) for c in courses})
                 for sem in new:
                     self.log(f"New semester {sem} found, added to sync.")
                 if json.dumps(self.cfg["semesters_seen"], sort_keys=True) != seen:
@@ -458,11 +548,15 @@ class Syncer:
                 excluded = set(map(str, self.cfg["excluded_courses"].get(site, [])))
                 n_all = len(courses)
                 courses = [c for c in courses if str(c["id"]) not in excluded
-                           and semester_allowed(self.cfg, course_semester(c))]
+                           and semester_allowed(self.cfg, sem_of(c))]
                 if self.cfg.get("semesters"):
                     sems = ", ".join(str(x).title() for x in self.cfg["semesters"])
                     self.log(f"  Semester filter ({sems}): syncing {len(courses)} of {n_all} course(s).")
-                all_items += [(m, it) for it in self._collect(m, site, courses, db)]
+                extra = {}
+                if self.layout >= 3:
+                    extra["dirs"] = {c["id"]: course_dir3(site, course_name(terms[(site, c["id"])][0]),
+                                                          terms[(site, c["id"])][1]) for c in courses}
+                all_items += [(m, it) for it in self._collect(m, site, courses, db, **extra)]
 
             total = len(all_items)
             self.log(f"Checking {total} file(s)…")

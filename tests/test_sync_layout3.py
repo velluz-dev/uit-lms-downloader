@@ -1,0 +1,155 @@
+"""Layout 3: UIT_lms|Archive / Semester N / CODE / Lecture|Tuto|... with semesters from upload dates."""
+
+import hashlib
+import json
+import time
+
+import pytest
+
+import uitlms.sync as syncmod
+from uitlms.config import DEFAULT_CONFIG
+from uitlms.db import load_terms, open_db
+from uitlms.moodle import MoodleError
+from uitlms.semesters import DAY
+from uitlms.sync import Syncer
+
+T0 = int(time.time()) - 30 * DAY          # this term's uploads, a month ago
+
+ARCHIVE = [  # (id, code, upload time): Semesters 1-4, half a year apart
+    (11, "CST-1101", T0 - 4 * 182 * DAY), (12, "CST-1201", T0 - 4 * 182 * DAY + 9 * DAY),
+    (13, "CST-1301", T0 - 3 * 182 * DAY), (14, "CST-1401", T0 - 3 * 182 * DAY + 5 * DAY),
+    (15, "CST-2101", T0 - 2 * 182 * DAY), (16, "CST-2202", T0 - 2 * 182 * DAY + 3 * DAY),
+    (17, "CST-2302", T0 - 182 * DAY), (18, "CST-2402", T0 - 182 * DAY + 8 * DAY),
+]
+LMS = [(31, "CST-3115", T0), (32, "CST-3201", T0 - 10 * DAY)]
+
+
+class FakeSite:
+    def __init__(self, name, courses, broken=()):
+        self.base = f"https://{name}.example"
+        self.courses = {cid: (code, t) for cid, code, t in courses}
+        self.broken = set(broken)
+        self.calls = []
+
+    def call(self, fn, **kw):
+        self.calls.append((fn, kw.get("courseid")))
+        if fn == "core_enrol_get_users_courses":
+            return [{"id": cid, "shortname": f"{code}-Sec-D", "fullname": f"{code} Course {cid}",
+                     "startdate": 0} for cid, (code, _) in self.courses.items()]
+        if fn == "core_course_get_contents":
+            cid = kw["courseid"]
+            if cid in self.broken:
+                raise MoodleError("nopermissions", "can't read")
+            _, t = self.courses[cid]
+            mods = [{"id": cid * 100 + i, "modname": "resource", "name": f"Lecture {i}",
+                     "contents": [{"type": "file", "filename": f"Lecture {i}.pdf", "filepath": "/",
+                                   "fileurl": f"{self.base}/{cid}/{i}", "filesize": 3,
+                                   "timecreated": t + i * DAY, "timemodified": t + i * DAY}]}
+                    for i in range(3)]
+            return [{"section": 1, "name": "Lectures", "modules": mods}]
+        if fn == "mod_assign_get_assignments":
+            return {"courses": [{"id": cid, "assignments": [{"cmid": cid * 10, "name": "A1"}]}
+                                for cid in kw["courseids"]]}
+        return {"quizzes": []}
+
+    def download(self, url, tmp):
+        tmp.write_bytes(url.encode())
+        return hashlib.sha256(url.encode()).hexdigest()
+
+    def contents_calls(self):
+        return [cid for fn, cid in self.calls if fn == "core_course_get_contents"]
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    monkeypatch.setenv("UITLMS_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(syncmod, "save_config", lambda c: None)
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg.update(root=str(tmp_path / "UIT-LMS"), layout=3, notify=False)
+    sites = {"lms": FakeSite("lms", LMS), "archive": FakeSite("archive", ARCHIVE)}
+    monkeypatch.setattr(syncmod, "connect", lambda site, log: (sites[site], {"userid": 1}))
+
+    def go(**kw):
+        logs = []
+        Syncer(cfg, log=logs.append).run(sites=["lms", "archive"], **kw)
+        return logs
+    go.cfg, go.sites, go.root = cfg, sites, tmp_path / "UIT-LMS"
+    return go
+
+
+def test_mock_sync_puts_course_under_its_real_semester(run):
+    run()
+    root = run.root
+    assert (root / "UIT_lms/Semester 5/CST-3115/Lecture/Lecture 0.pdf").exists()
+    assert (root / "UIT_lms/Semester 5/CST-3201/Lecture/Lecture 2.pdf").exists()
+    assert (root / "Archive/Semester 1/CST-1101/Lecture/Lecture 0.pdf").exists()
+    assert (root / "Archive/Semester 4/CST-2402/Lecture/Lecture 1.pdf").exists()
+    db = open_db(root)
+    try:
+        terms = load_terms(db)
+        assert len(terms) == 10 and terms["lms:CST-3115"][1:] == (5, "time")
+        assert db.execute("SELECT course FROM assignments WHERE cmid=310").fetchone()[0] == \
+            "UIT_lms/Semester 5/CST-3115"
+        cat = db.execute("SELECT category, rel_path FROM files WHERE key LIKE 'mod:3100:%'").fetchone()
+        assert cat[0] == "Lectures"                      # stored category name unchanged
+        assert db.execute("SELECT COUNT(*) FROM courses").fetchone()[0] == 10
+    finally:
+        db.close()
+    for site in run.sites.values():                      # every course read once
+        calls = site.contents_calls()
+        assert sorted(calls) == sorted(set(calls)) and set(calls) == set(site.courses)
+
+
+def test_current_semester_setting_numbers_first_batch(run):
+    run.cfg["current_semester"] = 6
+    run()
+    assert (run.root / "UIT_lms/Semester 6/CST-3115/Lecture/Lecture 0.pdf").exists()
+    assert (run.root / "Archive/Semester 2/CST-1101/Lecture/Lecture 0.pdf").exists()
+
+
+def test_new_course_later_joins_its_term_and_old_ones_stay(run):
+    run()
+    lms = run.sites["lms"]
+    lms.courses[33] = ("CST-3301", T0 + 20 * DAY)        # added to the LMS this term
+    lms.courses[31] = ("CST-3115", T0 + 300 * DAY)       # teacher re-used the page much later
+    run()
+    db = open_db(run.root)
+    try:
+        terms = load_terms(db)
+    finally:
+        db.close()
+    assert terms["lms:CST-3301"][1] == 5
+    assert terms["lms:CST-3115"][1] == 5                 # kept: never renumbered
+    assert (run.root / "UIT_lms/Semester 5/CST-3301/Lecture/Lecture 0.pdf").exists()
+
+
+def test_semester_filter_uses_worked_out_semesters(run):
+    run.cfg["semesters"] = [5]
+    run()
+    assert (run.root / "UIT_lms/Semester 5/CST-3115").exists()
+    assert not (run.root / "Archive").exists()           # Semesters 1-4 not synced
+    assert run.cfg["semesters_seen"] == {"lms": [5], "archive": [1, 2, 3, 4]}
+    assert set(run.sites["archive"].contents_calls()) == set(run.sites["archive"].courses)
+
+
+def test_course_that_cannot_be_read_is_tried_again(run):
+    run.sites["lms"].broken.add(32)
+    run()
+    db = open_db(run.root)
+    try:
+        assert "lms:CST-3201" not in load_terms(db)
+        assert "lms:CST-3115" in load_terms(db)
+    finally:
+        db.close()
+    run.sites["lms"].broken.clear()
+    run()
+    db = open_db(run.root)
+    try:
+        assert load_terms(db)["lms:CST-3201"][1] == 5
+    finally:
+        db.close()
+
+
+def test_semesters_logged(run):
+    logs = run()
+    assert any(m.strip() == "Semester 5: CST-3115, CST-3201" for m in logs)

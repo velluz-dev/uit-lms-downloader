@@ -58,7 +58,8 @@ class DataTable(tk.Frame):
     def __init__(self, parent, theme: Theme, columns, selectmode="browse",
                  on_double: Optional[Callable] = None, on_cell_click: Optional[Callable] = None,
                  empty=("doc", "No data", ""), bg_key="card", min_rows=3,
-                 on_right_click: Optional[Callable] = None):
+                 on_right_click: Optional[Callable] = None,
+                 on_select: Optional[Callable] = None):
         self.theme = theme
         self._bg = theme.c[bg_key]
         super().__init__(parent, bg=self._bg)
@@ -67,6 +68,7 @@ class DataTable(tk.Frame):
         self.selection = SelectionModel(selectmode)
         self.on_double, self.on_cell_click = on_double, on_cell_click
         self.on_right_click = on_right_click
+        self.on_select = on_select or (lambda: None)     # called when the selection changes
         self.rh, self.hh = theme.px(38), theme.px(32)
         self.pad = theme.px(12)
         self._top = 0
@@ -113,6 +115,7 @@ class DataTable(tk.Frame):
         self._clamp()
         self._update_empty()
         self.redraw()
+        self.on_select()
 
     def update_row(self, row_id, **values):
         self.update_rows([row_id], **values)
@@ -393,6 +396,7 @@ class DataTable(tk.Frame):
             return
         self.selection.click(i, ctrl=bool(e.state & 0x4), shift=bool(e.state & 0x1))
         self.redraw()
+        self.on_select()
 
     def _on_drag(self, e):
         if not self._drag:
@@ -416,6 +420,7 @@ class DataTable(tk.Frame):
         if i not in self.selection.selected:
             self.selection.click(i)
             self.redraw()
+            self.on_select()
         self.on_right_click(self.rows[i]["id"], e.x_root, e.y_root)
 
     def _on_motion(self, e):
@@ -458,6 +463,7 @@ class DataTable(tk.Frame):
             self._top = y + self.rh - H
         self._clamp()
         self.redraw()
+        self.on_select()
         return "break"
 
     def _activate(self):
@@ -476,4 +482,5 @@ class DataTable(tk.Frame):
     def _select_all(self, _e):
         self.selection.select_all(len(self.rows))
         self.redraw()
+        self.on_select()
         return "break"

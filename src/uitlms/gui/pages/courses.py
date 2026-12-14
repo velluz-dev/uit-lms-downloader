@@ -3,11 +3,15 @@
 import html
 import json
 import tkinter as tk
+from tkinter import simpledialog
 
-from ...constants import SITES
-from ...naming import course_semester, note_new_semesters, semester_allowed
+from ...constants import APP_NAME, SITES
+from ...naming import note_new_semesters, semester_allowed
 from ..table import Column, DataTable
-from ..widgets import Button, Card, Checkbox, TextInput
+from ..widgets import Button, Card, Checkbox, TextInput, popup_menu
+
+HINT_CODE = "1st digit of the code: CST-4105 = Semester 4"
+HINT_TIME = "Worked out from upload dates · right-click a course to change it"
 
 
 class CoursesPage(tk.Frame):
@@ -36,8 +40,9 @@ class CoursesPage(tk.Frame):
                  fg=c["text"]).pack(side="left", padx=(0, th.px(14)))
         self.sem_box = tk.Frame(semrow, bg=c["card"])
         self.sem_box.pack(side="left")
-        tk.Label(semrow, text="1st digit of the code: CST-4105 = Semester 4", font=th.font("small"),
-                 bg=c["card"], fg=c["faint"]).pack(side="right")
+        self.sem_hint = tk.Label(semrow, text=HINT_CODE, font=th.font("small"), bg=c["card"],
+                                 fg=c["faint"])
+        self.sem_hint.pack(side="right")
         self.sem_vars, self.sem_checks = {}, {}
 
         bar = tk.Frame(b, bg=c["card"])
@@ -63,7 +68,7 @@ class CoursesPage(tk.Frame):
              Column("sem", "Semester", 110, kind="muted"), Column("site", "Site", 120, kind="muted"),
              Column("code", "Code", 180), Column("name", "Course", 360, stretch=True,
                                                   kind="text_pill")],
-            selectmode="extended", on_cell_click=self._cell_click,
+            selectmode="extended", on_cell_click=self._cell_click, on_right_click=self.course_menu,
             on_double=lambda rid: self.toggle(rid),
             empty=("book", "No courses yet", "Log in, then click Reload courses."))
         self.table.pack(fill="both", expand=True)
@@ -75,13 +80,22 @@ class CoursesPage(tk.Frame):
         cfg = self.app.cfg
         seen = json.dumps(cfg.get("semesters_seen"), sort_keys=True)
         for site in sorted({s for s, _ in rows}):
-            sems = {course_semester(c) for s, c in rows if s == site}
+            sems = {self._sem(s, c) for s, c in rows if s == site}
             for sem in note_new_semesters(cfg, site, sems):
                 self.app.log(f"New semester {sem} found, added to sync.")
         if json.dumps(cfg["semesters_seen"], sort_keys=True) != seen:
             self.app.save_cfg()
+        self.sem_hint.configure(text=HINT_TIME if self.app.layout() >= 3 else HINT_CODE)
         self._build_semesters(rows)
         self.paint()
+
+    def _sem(self, site, crs):
+        return self.app.semester_of(site, crs)
+
+    def _sem_text(self, sem):
+        if sem:
+            return f"Semester {sem}"
+        return "Not sorted yet" if self.app.layout() >= 3 else "Other"
 
     def _build_semesters(self, rows):
         th = self.app.theme
@@ -90,8 +104,10 @@ class CoursesPage(tk.Frame):
         self.sem_vars.clear()
         self.sem_checks.clear()
         counts = {}
-        for _, crs in rows:
-            k = course_semester(crs)
+        for site, crs in rows:
+            k = self._sem(site, crs)
+            if k is None and self.app.layout() >= 3:
+                continue                     # gets its semester on the next sync
             counts[k if k is not None else "other"] = counts.get(k if k is not None else "other", 0) + 1
         keys = sorted(k for k in counts if k != "other") + (["other"] if "other" in counts else [])
         for k in keys:
@@ -108,9 +124,9 @@ class CoursesPage(tk.Frame):
         cfg, q = self.app.cfg, self.search_var.get().strip().lower()
         rows, n_sync = [], 0
         courses = sorted(self.app.state["courses"],
-                         key=lambda sc: (course_semester(sc[1]) or 99, sc[1].get("shortname", "")))
+                         key=lambda sc: (self._sem(*sc) or 99, sc[1].get("shortname", "")))
         for site, crs in courses:
-            sem = course_semester(crs)
+            sem = self._sem(site, crs)
             excluded = str(crs["id"]) in self._excluded(site)
             skipped = excluded or not semester_allowed(cfg, sem)
             n_sync += not skipped
@@ -118,7 +134,7 @@ class CoursesPage(tk.Frame):
             if q and q not in code.lower() and q not in name.lower():
                 continue
             rows.append({"id": f"{site}:{crs['id']}", "sync": not excluded,
-                         "sem": f"Semester {sem}" if sem else "Other",
+                         "sem": self._sem_text(sem),
                          "site": SITES[site]["label"], "code": code,
                          "name": (name, "Skipped" if skipped else None, "neutral"),
                          "muted": skipped})
@@ -159,6 +175,31 @@ class CoursesPage(tk.Frame):
             self._set(r["id"], include)
         self.app.save_cfg()
         self.paint()
+
+    def course_menu(self, rid, x, y):
+        """Right-click a course: set its semester by hand (layout 3)."""
+        found = [(s, c) for s, c in self.app.state["courses"] if f"{s}:{c['id']}" == rid]
+        if not found:
+            return
+        site, crs = found[0]
+        if self.app.layout() < 3:
+            items = [("Reorganize your folder first", None)]
+        elif self.app.state["busy"]:
+            items = [("Wait until the sync finishes", None)]
+        else:
+            def pick():
+                n = self.ask_semester(crs.get("shortname") or crs.get("fullname"),
+                                      self._sem(site, crs))
+                if n:
+                    self.app.set_semester(site, crs, n)
+            items = [("Set semester…", pick)]
+        popup_menu(self.table.body, self.app.theme, items, x, y)
+
+    def ask_semester(self, name, current):
+        return simpledialog.askinteger(
+            APP_NAME, f"Which of your semesters was {name}?\n\nIts files move to that "
+            "Semester folder. Your choice is kept on every sync.", parent=self.app.win,
+            initialvalue=current or 1, minvalue=1, maxvalue=20)
 
     def apply_busy(self, on):
         self.btn_reload.set_enabled(not on)

@@ -1,9 +1,12 @@
-"""Move already-downloaded files into the new layout (Semester / Course / Type / ...).
+"""Move already-downloaded files into the newest layout.
 
-plan_moves() works out where every tracked file should be, reading each file's first
-pages to sort it. apply_moves() moves them one by one: each file is either fully at its
-old path (and the database says so) or fully at its new one. Files the app didn't
-download are never touched, and only folders left empty are removed.
+Layout 3 is UIT_lms|Archive / Semester N / CODE / Lecture|Tuto|... / [topic] / file.
+plan_moves() works out where every tracked file should be: it numbers the courses'
+semesters from the database, reuses each file's stored sort decision when the file hasn't
+changed, and reads the first pages of the rest. apply_moves() moves them one by one: each
+file is either fully at its old path (and the database says so) or fully at its new one.
+Files the app didn't download are never touched, and only folders left empty are removed.
+The same two steps move a course's files after its semester is changed.
 """
 
 import json
@@ -14,12 +17,14 @@ from typing import NamedTuple
 
 from .classify import Decision, apply_majority, classify
 from .constants import SITES, STATE_DIR
-from .db import open_db, stable_course_dir
-from .layout import target_rel
-from .layout import section_dir
+from .db import TERM_TABLES, assign_terms_from_db, open_db, stable_course_dir
+from .layout import SITE_DIRS, course_dir3, layout_of, section_dir, target_rel
 from .naming import fmt_time, unique_path
 from .naming import prune_empty as _prune
 from .reader import read_doc
+from .semesters import course_key, course_name, current_semester
+
+LATEST = 3
 
 MAX_PATH_LEN = 235
 
@@ -36,90 +41,126 @@ class Move(NamedTuple):
     sub: list
 
 
-NEW_TOP = ("Semester ", "Other courses/")
+class MovePlan(list):
+    """The moves, plus each course's new folder: {(site, old course string): new}."""
+
+    def __init__(self, moves=(), courses=None):
+        super().__init__(moves)
+        self.courses = dict(courses or {})
 
 
 def in_new_layout(rel: str) -> bool:
-    return rel.startswith(NEW_TOP)
+    """True for a path already in the newest layout (UIT_lms/..., Archive/...)."""
+    return layout_of(rel) >= LATEST
+
+
+def finish_layout(cfg: dict):
+    """Mark the move to layout 3 done. The old semester choices counted code digits, which
+    meant something else, so they start over."""
+    cfg["layout"] = LATEST
+    cfg["semesters"] = []
+    cfg["semesters_seen"] = {}
 
 
 def _move(src: Path, dst: Path):
     os.replace(src, dst)
 
 
-def _course_map(db) -> dict:
-    """Old course folder string -> new 'Semester N/CODE Name'."""
-    known = {r["folder"]: (r["shortname"], r["fullname"])
-             for r in db.execute("SELECT folder, shortname, fullname FROM courses")}
+def _course_map(db, target=LATEST, cfg=None) -> dict:
+    """(site, course folder string) -> the course's folder in the target layout. Keyed by
+    site too: in layout 3 the site is part of the path, so a code on both sites gets a
+    folder on each. Layout 3 first gives every course a semester (see semesters.py)."""
+    if target >= 3:
+        keys, terms = assign_terms_from_db(db, current_semester(cfg))
+        return {k: course_dir3(k[0], course_name(ck), terms[ck][1] if ck in terms else None)
+                for k, ck in keys.items() if k[0] in SITE_DIRS}
+    known = {(r["site"], r["folder"]): (r["shortname"], r["fullname"])
+             for r in db.execute("SELECT site, folder, shortname, fullname FROM courses")}
     out = {}
-    for table in ("files", "assignments", "tests", "links"):
-        for (c,) in db.execute(f"SELECT DISTINCT course FROM {table}"):
-            if c and c not in out:
-                out[c] = stable_course_dir(db, *known[c]) if c in known else stable_course_dir(db, c)
+    for table in TERM_TABLES:
+        for site, c in db.execute(f"SELECT DISTINCT site, course FROM {table}"):
+            if c and (site, c) not in out:
+                out[(site, c)] = stable_course_dir(db, *known.get((site, c), (c,)))
     return out
 
 
-def needs_reorganize(root: Path, cfg: dict) -> int:
+def needs_reorganize(root: Path, cfg: dict, target=LATEST) -> int:
     """How many downloaded files the one-time move would look at (0 = nothing to do)."""
-    if int(cfg.get("layout") or 1) >= 2 or not (Path(root) / STATE_DIR / "state.db").exists():
+    if int(cfg.get("layout") or 1) >= target or not (Path(root) / STATE_DIR / "state.db").exists():
         return 0
     db = open_db(Path(root))
     try:
         rows = db.execute("SELECT rel_path FROM files WHERE rel_path IS NOT NULL").fetchall()
-        return sum(1 for (rel,) in rows if not in_new_layout(rel) and (Path(root) / rel).exists())
+        return sum(1 for (rel,) in rows if layout_of(rel) < target and (Path(root) / rel).exists())
     finally:
         db.close()
 
 
-def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True) -> list:
-    """only_old (default): just the files still in the old layout. only_old=False also
-    re-plans files already in the new layout, keeping their Moodle folders."""
+def _sub_folders(r, parts, saved) -> list:
+    """The Moodle folders a stored path has between its type/topic folder and the file."""
+    lay = layout_of(r["rel_path"])
+    topic = 1 if section_dir(r["week"] or "") else 0
+    if lay >= 3:                    # Site/Semester/Course/Type/[topic]/[Moodle folders]/file
+        skip = 4 + topic
+    elif lay == 2:                  # Semester/Course/Type/[topic]/[Moodle folders]/file
+        skip = 3 + topic
+    else:
+        # [site folder/]course/type/section/[Moodle folders/]file. Count from the site, not
+        # from r["course"], which a stopped run may already have renamed.
+        site_dir = SITES.get(r["site"], {}).get("folder") or ""
+        skip = len([x for x in site_dir.split("/") if x]) + 3
+        return parts[skip:-1] if len(parts) > skip + 1 else []
+    return json.loads(saved) if saved else parts[skip:-1]
+
+
+def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True,
+               target=LATEST) -> list:
+    """only_old (default): just the files not yet in the target layout. only_old=False also
+    re-plans files already there (after a semester fix), keeping their Moodle folders.
+    A file whose stored sort decision matches its content hash isn't read again."""
     root = Path(root)
-    cmap = _course_map(db)
-    manual = {(r["site"], r["key"]): r["category"] for r in db.execute(
-        "SELECT site, key, category FROM sorting WHERE source='you'")}
-    saved_sub = {(r["site"], r["key"]): r["sub"] for r in db.execute(
-        "SELECT site, key, sub FROM sorting WHERE sub IS NOT NULL")}
+    cmap = _course_map(db, target, cfg)
+    db.commit()                          # keep the course folders / semesters chosen above
+    stored = {(r["site"], r["key"]): r for r in db.execute(
+        "SELECT site, key, category, source, sure, sha256, sub FROM sorting")}
     rows = [r for r in db.execute(
-        "SELECT site, key, course, week, module, filename, rel_path FROM files "
+        "SELECT site, key, course, week, module, filename, rel_path, sha256 FROM files "
         "WHERE rel_path IS NOT NULL") if (root / r["rel_path"]).exists()
-        and not (only_old and in_new_layout(r["rel_path"]))]
+        and not (only_old and layout_of(r["rel_path"]) >= target)]
     found = []
     for i, r in enumerate(rows, 1):
         if stop is not None and stop.is_set():
             return []
         parts = r["rel_path"].split("/")
-        # Old layout: [site folder/]course/type/section/[Moodle folders/]file. Count from the
-        # site, not from r["course"], which a stopped run may already have renamed.
-        site_dir = SITES.get(r["site"], {}).get("folder") or ""
-        skip = len([x for x in site_dir.split("/") if x]) + 3
-        if in_new_layout(r["rel_path"]):     # Semester/Course/Type/[topic]/[Moodle folders]/file
-            got = saved_sub.get((r["site"], r["key"]))
-            skip = 3 + (1 if section_dir(r["week"] or "") else 0)
-            sub = json.loads(got) if got else parts[skip:-1]
-        else:
-            sub = parts[skip:-1] if len(parts) > skip + 1 else []
-        if (r["site"], r["key"]) in manual:
-            d = Decision(manual[(r["site"], r["key"])], "you", True)
+        got = stored.get((r["site"], r["key"]))
+        sub = _sub_folders(r, parts, got["sub"] if got else None)
+        if got and got["source"] == "you":
+            d = Decision(got["category"], "you", True)
+        elif got and got["sha256"] and got["sha256"] == r["sha256"]:
+            d = Decision(got["category"], got["source"], bool(got["sure"]))
         else:
             d = classify(cfg, r["filename"] or parts[-1], r["module"] or "", r["week"] or "",
                          read_doc(root / r["rel_path"]), is_assign=r["key"].startswith("assign:"))
-        new_course = cmap.get(r["course"]) or stable_course_dir(db, r["course"] or "")
+        new_course = cmap.get((r["site"], r["course"]))
+        if not new_course:
+            new_course = (course_dir3(r["site"], course_name(course_key(r["site"], r["course"] or "")),
+                                      None) if target >= 3 else stable_course_dir(db, r["course"] or ""))
         found.append((r, parts[-1], sub, new_course, d))
         if progress:
             progress(i, len(rows))
-    db.commit()                          # keep the course folders chosen above
+    db.commit()
     decisions = apply_majority([((r["site"], c, r["week"]), d) for r, _, _, c, d in found])
-    moves = []
+    moves = MovePlan(courses=cmap)
     for (r, disk_name, sub, new_course, _), d in zip(found, decisions):
         new_rel = target_rel(new_course, d.category, r["week"] or "", sub, disk_name,
-                             len(str(root)), MAX_PATH_LEN)
+                             len(str(root)), MAX_PATH_LEN, layout=target)
         moves.append(Move(r["site"], r["key"], r["rel_path"], new_rel, new_course, d.category,
                           d.source, d.sure, sub))
     return moves
 
 
 def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
+    """moves: from plan_moves. Course names in every table follow its course map."""
     root = Path(root)
     counts = {"moved": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     left = set()
@@ -180,10 +221,11 @@ def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
             if progress:
                 progress(i, len(moves))
         # Course names everywhere else (duplicates, deadlines, links) follow the new folders.
-        for old, new in _course_map(db).items():
+        for (site, old), new in getattr(moves, "courses", {}).items():
             if old != new:
-                for table in ("files", "assignments", "tests", "links"):
-                    db.execute(f"UPDATE {table} SET course=? WHERE course=?", (new, old))
+                for table in TERM_TABLES:
+                    db.execute(f"UPDATE {table} SET course=? WHERE site=? AND course=?",
+                               (new, site, old))
         db.commit()
     finally:
         logf.close()
