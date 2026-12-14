@@ -23,7 +23,7 @@ UIT-LMS/
 
 ## Setup (Windows, one time)
 
-**Easiest:** download **UIT LMS Downloader.exe** from the latest
+**Easiest:** download **UIT-LMS-Downloader.exe** from the latest
 [release](https://github.com/velluz-dev/uit-lms-downloader/releases/latest) and double-click it.
 Nothing else is needed.
 

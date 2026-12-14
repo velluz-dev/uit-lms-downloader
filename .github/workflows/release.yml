@@ -52,7 +52,8 @@ jobs:
         shell: bash
         run: |
           mkdir out
-          cp "dist/UIT LMS Downloader.exe" pkg/* out/
+          cp "dist/UIT LMS Downloader.exe" out/UIT-LMS-Downloader.exe   # no spaces: GitHub would turn them into dots
+          cp pkg/* out/
           cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Publish the release
