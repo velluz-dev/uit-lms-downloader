@@ -201,7 +201,8 @@ your N files into UIT_lms / Archive > Semester > course folders?"* Click **Reorg
 
 - It works out every course's semester from what's already in its database, then moves files
   only inside your download folder. Files you added yourself are never touched, nothing is
-  deleted, and only folders left empty are removed.
+  deleted. Empty folders left in a course's old folder are removed, including ones that
+  never held a file (for example from videos you declined); a folder with anything in it stays.
 - Every move is written to `UIT-LMS\.uitlms\reorganize-log.txt`.
 - A file that's open in another program is skipped and moved next time.
 - You can stop it any time and click **Reorganize** again later to finish.

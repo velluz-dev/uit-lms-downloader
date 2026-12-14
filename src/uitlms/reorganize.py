@@ -231,4 +231,24 @@ def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:
         logf.close()
     for folder in sorted(left, key=lambda p: len(p.parts), reverse=True):
         _prune(root, folder)
+    for (site, old), new in getattr(moves, "courses", {}).items():
+        if old and old != new:
+            _clear_empty(root, root / old)
     return counts
+
+
+def _clear_empty(root: Path, folder: Path):
+    """Remove the empty folders left in a course's old folder (ones that never held a saved
+    file, like declined videos), then the folder itself and its parents if that empties them.
+    A folder with anything in it stays."""
+    if root not in folder.parents or STATE_DIR in folder.relative_to(root).parts:
+        return
+    if not folder.is_dir():
+        _prune(root, folder.parent)
+        return
+    for d, _, _ in os.walk(folder, topdown=False):        # deepest first
+        try:
+            os.rmdir(d)                     # fails if anything is left inside
+        except OSError:
+            pass
+    _prune(root, folder.parent)

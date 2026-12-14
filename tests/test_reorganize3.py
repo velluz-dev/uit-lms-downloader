@@ -128,6 +128,19 @@ def test_same_code_on_both_sites_gets_a_folder_per_site(old1, cfg):
     assert moves["mod:0:/T0.pdf"].new_rel.startswith("Archive/Semester 1/CST-4104/")
 
 
+def test_apply_clears_empty_leftover_folders(old1, cfg):
+    """Folders that never held a saved file (declined videos, say) go too, but a folder
+    that still has one of your own files stays."""
+    root, db, mine = old1
+    (root / AI1 / "Lectures/02 Basics/Lecture Videos (Basics)").mkdir(parents=True)
+    (root / SE1 / "Tutorials/Week 02").mkdir(parents=True)
+    reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
+    assert not (root / "LMS Archive").exists()
+    assert not (root / SE1 / "Tutorials").exists()
+    assert mine.read_text() == "mine"
+    assert sorted(p.name for p in root.iterdir()) == [".uitlms", "Archive", SE1, "UIT_lms"]
+
+
 @pytest.fixture
 def old2(cfg):
     """Layout 2, already sorted: decisions and Moodle folders are in the sorting table."""
