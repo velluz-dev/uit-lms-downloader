@@ -23,6 +23,12 @@ UIT-LMS/
 
 ## Setup (Windows, one time)
 
+**Easiest:** download **UIT LMS Downloader.exe** from the latest
+[release](https://github.com/velluz-dev/uit-lms-downloader/releases/latest) and double-click it.
+Nothing else is needed.
+
+To build it yourself instead:
+
 1. Install Python 3.10 or newer from python.org. During setup, tick **"Add python.exe to PATH"**.
 2. Put this folder anywhere, for example `C:\Users\<you>\SCRAPE\uitlms`.
 3. Open the **scripts** folder and double-click **build-exe.bat**. It takes about a minute and creates **UIT LMS Downloader.exe** in the main project folder.
@@ -30,7 +36,7 @@ UIT-LMS/
 
 If you'd rather not build the .exe, **scripts\run.bat** runs the same app straight from Python.
 
-Windows SmartScreen may warn that the .exe is "unrecognized", because you built it yourself and it isn't signed. Click *More info → Run anyway*.
+Windows SmartScreen may warn that the .exe is "unrecognized", because it isn't signed. Click *More info → Run anyway*.
 
 ## Using it
 
@@ -245,6 +251,10 @@ python -m pytest            # run the tests
 ```
 
 How the parts fit together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+To publish a release, set the same version in `pyproject.toml`, `src/uitlms/constants.py` and
+`packaging/version_info.txt`, then push a tag such as `v1.0.1`. The **Release** workflow runs
+the tests, builds the .exe and the Python packages, and attaches them to a GitHub release.
 
 ## If login fails
 
