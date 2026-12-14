@@ -449,8 +449,9 @@ def test_set_type_moves_file_and_remembers(app):
     db.close()
     app.set_type("lms", "k1", "Tutorials")
     new = root / course / "Tutorials" / "AI.pdf"
-    assert _pump_until(app, lambda: new.exists())
-    assert not (root / course / "Lectures").exists()               # emptied folder removed
+    # The file moves first; the database, index page and emptied Lectures folder follow,
+    # so wait for the last of them.
+    assert _pump_until(app, lambda: new.exists() and not (root / course / "Lectures").exists())
     db = open_db(root)
     assert db.execute("SELECT rel_path, category FROM files").fetchone()[:] == \
         (f"{course}/Tutorials/AI.pdf", "Tutorials")
