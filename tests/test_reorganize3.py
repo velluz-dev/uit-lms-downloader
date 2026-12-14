@@ -1,17 +1,24 @@
 """Moving files saved in layout 1 or 2 into layout 3 (UIT_lms|Archive / Semester N / CODE / Type)."""
 
 import json
-import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 import uitlms.reorganize as reorg
+import uitlms.semesters as semesters
 from uitlms.config import DEFAULT_CONFIG
 from uitlms.db import load_terms, open_db, save_term
 from uitlms.semesters import DAY
 
-T0 = int(time.time()) - 30 * DAY
+T0 = int(datetime(2026, 7, 15, 12).timestamp())    # LMS uploads: the June 2026 term
+NOW = int(datetime(2026, 8, 20, 12).timestamp())   # (archive ones, 182 days before: Jan 2026)
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(semesters, "clock", lambda: NOW)
 AI1 = "LMS Archive/CST-4104 Artificial Intelligence - 2026S2D - CST-4104 Artificial Intelligence"
 AI2 = "Semester 4/CST-4104 Artificial Intelligence"
 SE1 = "CST-3115 - CST-3115 Software Engineering"
@@ -37,7 +44,7 @@ def cfg(tmp_path):
 
 @pytest.fixture
 def old1(cfg):
-    """Layout 1: archive CST-4104 (half a year ago) and current LMS CST-3115."""
+    """Layout 1: archive CST-4104 (January 2026) and LMS CST-3115 (July 2026)."""
     root = Path(cfg["root"])
     db = open_db(root)
     for i in range(3):

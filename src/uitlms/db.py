@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .constants import NO_WINDOW, STATE_DIR
 from .naming import course_code, course_dir
-from .semesters import active_time, assign_semesters, course_key
+from .semesters import active_time, assign_semesters, course_key, tag_semester
 
 
 SCHEMA = """
@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS courses(
   PRIMARY KEY(site, id));
 CREATE TABLE IF NOT EXISTS course_terms(
   ckey TEXT PRIMARY KEY, active INTEGER, semester INTEGER, source TEXT);
+CREATE TABLE IF NOT EXISTS accounts(
+  site TEXT PRIMARY KEY, firstaccess INTEGER);
 CREATE TABLE IF NOT EXISTS sorting(
   site TEXT, key TEXT, category TEXT, source TEXT, sure INTEGER, sha256 TEXT, sub TEXT,
   PRIMARY KEY(site, key));
@@ -77,24 +79,40 @@ def save_term(db, ckey, active, semester, source):
                (ckey, active, semester, source))
 
 
+def save_account(db, site, firstaccess):
+    """When the student's account on a site was first used (Moodle's firstaccess)."""
+    if firstaccess:
+        db.execute("INSERT OR REPLACE INTO accounts VALUES(?, ?)", (site, int(firstaccess)))
+
+
+def account_start(db):
+    """The earliest first use of the student's accounts, or None."""
+    row = db.execute("SELECT MIN(firstaccess) FROM accounts WHERE firstaccess > 0").fetchone()
+    return row[0] if row else None
+
+
 def assign_terms_from_db(db, current=None, now=None):
-    """Give every course the database knows about a semester, from its files' upload times
-    and its Moodle start date. Courses that already have one keep it. Commits.
+    """Give every course the database knows about a semester, from its files' upload times,
+    its Moodle start date, year/term tags in its name and when the account was first used
+    (see semesters.py). Courses that already have one keep it. Commits.
 
     Returns ({(site, course folder string): course key}, load_terms(db))."""
-    keys, times, starts = {}, {}, {}
+    keys, times, starts, tags = {}, {}, {}, {}
     for r in db.execute("SELECT site, folder, shortname, fullname, startdate FROM courses"):
         ck = course_key(r[0], r[2], r[3])
         keys[(r[0], r[1])] = ck
         times.setdefault(ck, [])
         if r[4]:
             starts[ck] = max(starts.get(ck, 0), r[4])
+        tags[ck] = tags.get(ck) or tag_semester(r[2], r[3])
     for table in TERM_TABLES:
         for site, course in db.execute(f"SELECT DISTINCT site, course FROM {table}"):
             if course and (site, course) not in keys:
                 keys[(site, course)] = course_key(site, course)
             if course:
-                times.setdefault(keys[(site, course)], [])
+                ck = keys[(site, course)]
+                times.setdefault(ck, [])
+                tags[ck] = tags.get(ck) or tag_semester(course)
     for site, course, tc, tm in db.execute(
             "SELECT site, course, time_created, time_modified FROM files"):
         if course:
@@ -102,7 +120,8 @@ def assign_terms_from_db(db, current=None, now=None):
     known = load_terms(db)
     new = {ck: active_time(ts, starts.get(ck), now) for ck, ts in times.items() if ck not in known}
     weak = {ck for ck in new if not any(times[ck]) and not starts.get(ck)}
-    sems = assign_semesters(new, {k: v[:2] for k, v in known.items()}, current, now, weak)
+    sems = assign_semesters(new, known, current, now, weak,
+                            {k: s for k, s in tags.items() if s}, account_start(db))
     for ck, sem in sems.items():
         save_term(db, ck, new[ck], sem, "time")
     db.commit()

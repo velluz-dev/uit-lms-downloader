@@ -11,7 +11,7 @@ from pathlib import Path
 from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
 from .config import save_config
-from .db import load_terms, open_db, save_term, stable_course_dir
+from .db import account_start, load_terms, open_db, save_account, save_term, stable_course_dir
 from .index_page import write_index
 from .layout import course_dir3, target_rel
 from .moodle import Moodle, MoodleError, clean_url, connect, has_login
@@ -31,7 +31,9 @@ from .naming import (
 )
 from .notifications import notify_summary
 from .reader import read_doc
-from .semesters import active_time, assign_semesters, course_key, course_name, current_semester
+from . import semesters
+from .semesters import (active_time, assign_semesters, course_key, course_name,
+                        current_semester, tag_semester)
 
 
 def _upload_times(sections) -> list:
@@ -116,19 +118,36 @@ class Syncer:
                 self._sections[k] = None
         return self._sections[k]
 
+    def _save_account(self, db, site, m, info):
+        """Remember when this account was first used: it tells which semester a new
+        student is in. Asked once per site; a site that won't say is simply skipped."""
+        if db.execute("SELECT 1 FROM accounts WHERE site=?", (site,)).fetchone():
+            return
+        try:
+            users = m.call("core_user_get_users_by_field", field="id", values=[info["userid"]])
+            first = users[0].get("firstaccess") if isinstance(users, list) and users else None
+        except Exception:
+            return
+        if isinstance(first, int) and first > 0:
+            save_account(db, site, first)
+            db.commit()
+
     def _plan_terms(self, db, conns):
         """Layout 3: each listed course's (course key, semester). Courses seen before keep
         their stored semester; new ones are worked out from their files' upload times.
         On the very first sync every course on every site is read first, so all of them
         are numbered together. Returns None if stopped."""
-        now = int(time.time())
+        now = int(semesters.clock())
         known = load_terms(db)
-        groups = {}
+        groups, tags = {}, {}
         for site, m, courses in conns:
             for c in courses:
                 self._save_course(db, site, c)
                 ck = course_key(site, c.get("shortname"), c.get("fullname"))
                 groups.setdefault(ck, []).append((site, m, c))
+                tag = tag_semester(c.get("shortname"), c.get("fullname"))
+                if tag:
+                    tags[ck] = tag
         db.commit()
         new = [k for k in groups if k not in known]
         if new:
@@ -153,8 +172,8 @@ class Syncer:
                     weak.add(k)
                 if not failed:
                     read_ok.add(k)
-            sems = assign_semesters(actives, {k: v[:2] for k, v in known.items()},
-                                    current_semester(self.cfg), now, weak)
+            sems = assign_semesters(actives, known, current_semester(self.cfg), now, weak,
+                                    tags, account_start(db))
             for k, sem in sems.items():
                 known[k] = (actives[k], sem, "time")
                 if k in read_ok:            # a course that couldn't be read is tried again
@@ -524,6 +543,8 @@ class Syncer:
                 except Exception as e:
                     self.log(f"{SITES[site]['label']}: error: {e}")
                     continue
+                if self.layout >= 3:
+                    self._save_account(db, site, m, info)
                 conns.append((site, m, courses))
             terms = {}
             if self.layout >= 3:        # semesters (and so course folders) before any item

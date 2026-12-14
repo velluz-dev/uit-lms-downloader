@@ -2,10 +2,11 @@
 
 import hashlib
 import json
-import time
+from datetime import datetime
 
 import pytest
 
+import uitlms.semesters as semesters
 import uitlms.sync as syncmod
 from uitlms.config import DEFAULT_CONFIG
 from uitlms.db import load_terms, open_db
@@ -13,29 +14,39 @@ from uitlms.moodle import MoodleError
 from uitlms.semesters import DAY
 from uitlms.sync import Syncer
 
-T0 = int(time.time()) - 30 * DAY          # this term's uploads, a month ago
 
-ARCHIVE = [  # (id, code, upload time): Semesters 1-4, half a year apart
-    (11, "CST-1101", T0 - 4 * 182 * DAY), (12, "CST-1201", T0 - 4 * 182 * DAY + 9 * DAY),
-    (13, "CST-1301", T0 - 3 * 182 * DAY), (14, "CST-1401", T0 - 3 * 182 * DAY + 5 * DAY),
-    (15, "CST-2101", T0 - 2 * 182 * DAY), (16, "CST-2202", T0 - 2 * 182 * DAY + 3 * DAY),
-    (17, "CST-2302", T0 - 182 * DAY), (18, "CST-2402", T0 - 182 * DAY + 8 * DAY),
+def ts(y, m, d=15):
+    return int(datetime(y, m, d, 12).timestamp())
+
+
+T0 = ts(2026, 12, 1)                       # this term's uploads (Semester 5: Nov 2026 - Mar 2027)
+NOW = ts(2026, 12, 14)
+
+ARCHIVE = [  # (id, code, upload time): Semesters 1-4 on the UIT calendar
+    (11, "CST-1101", ts(2025, 1, 10)), (12, "CST-1201", ts(2025, 1, 19)),
+    (13, "CST-1301", ts(2025, 7, 10)), (14, "CST-1401", ts(2025, 7, 15)),
+    (15, "CST-2101", ts(2025, 12, 5)), (16, "CST-2202", ts(2025, 12, 8)),
+    (17, "CST-2302", ts(2026, 7, 28)), (18, "CST-2402", ts(2026, 8, 5)),
 ]
 LMS = [(31, "CST-3115", T0), (32, "CST-3201", T0 - 10 * DAY)]
 
 
 class FakeSite:
-    def __init__(self, name, courses, broken=()):
+    def __init__(self, name, courses, broken=(), prefix="", firstaccess=None):
         self.base = f"https://{name}.example"
         self.courses = {cid: (code, t) for cid, code, t in courses}
         self.broken = set(broken)
+        self.prefix, self.firstaccess = prefix, firstaccess
         self.calls = []
 
     def call(self, fn, **kw):
         self.calls.append((fn, kw.get("courseid")))
+        if fn == "core_user_get_users_by_field":
+            return [{"id": kw["values"][0], "firstaccess": self.firstaccess or 0}]
         if fn == "core_enrol_get_users_courses":
-            return [{"id": cid, "shortname": f"{code}-Sec-D", "fullname": f"{code} Course {cid}",
-                     "startdate": 0} for cid, (code, _) in self.courses.items()]
+            return [{"id": cid, "shortname": f"{self.prefix}{code}-Sec-D",
+                     "fullname": f"{code} Course {cid}", "startdate": 0}
+                    for cid, (code, _) in self.courses.items()]
         if fn == "core_course_get_contents":
             cid = kw["courseid"]
             if cid in self.broken:
@@ -64,6 +75,7 @@ class FakeSite:
 def run(tmp_path, monkeypatch):
     monkeypatch.setenv("UITLMS_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(syncmod, "save_config", lambda c: None)
+    monkeypatch.setattr(semesters, "clock", lambda: NOW)
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     cfg.update(root=str(tmp_path / "UIT-LMS"), layout=3, notify=False)
     sites = {"lms": FakeSite("lms", LMS), "archive": FakeSite("archive", ARCHIVE)}
@@ -153,3 +165,32 @@ def test_course_that_cannot_be_read_is_tried_again(run):
 def test_semesters_logged(run):
     logs = run()
     assert any(m.strip() == "Semester 5: CST-3115, CST-3201" for m in logs)
+
+
+def _lms_only(run, monkeypatch, **site):
+    lms = FakeSite("lms", LMS, **site)
+    monkeypatch.setattr(syncmod, "connect", lambda s, log: (lms, {"userid": 7}))
+    Syncer(run.cfg, log=lambda m: None).run(sites=["lms"])
+    return lms
+
+
+def test_year_term_tag_places_a_new_lms_student(run, monkeypatch):
+    _lms_only(run, monkeypatch, prefix="2026-2027-T1-Y3-KE-")
+    assert (run.root / "UIT_lms/Semester 5/CST-3115/Lecture/Lecture 0.pdf").exists()
+
+
+def test_account_start_places_a_new_lms_student(run, monkeypatch):
+    lms = _lms_only(run, monkeypatch, firstaccess=ts(2024, 10, 28))
+    assert (run.root / "UIT_lms/Semester 5/CST-3115/Lecture/Lecture 0.pdf").exists()
+    assert ("core_user_get_users_by_field", None) in lms.calls
+    db = open_db(run.root)
+    try:
+        assert [tuple(r) for r in db.execute("SELECT site, firstaccess FROM accounts")] == \
+            [("lms", ts(2024, 10, 28))]
+    finally:
+        db.close()
+
+
+def test_without_any_clue_a_new_lms_student_starts_at_semester_1(run, monkeypatch):
+    _lms_only(run, monkeypatch)
+    assert (run.root / "UIT_lms/Semester 1/CST-3115/Lecture/Lecture 0.pdf").exists()

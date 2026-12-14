@@ -145,10 +145,13 @@ works out each course's semester from **when its files were uploaded**:
 - A course's time is when most of its recent files were uploaded. A single file uploaded long
   after the rest, or old files left on a reused page, don't count. If the LMS gives the course
   a later start date, that wins.
-- Courses close in time (less than about 2½ months apart) are one semester. Semesters are
-  numbered from your oldest (Semester 1) to the newest, across both sites.
-- Once a course has a semester, it keeps it. A new course joins the semester of a course from
-  around the same time, or starts the next one.
+- UIT's year has two terms: one starts on **1 November** (runs to about March) and one on
+  **1 June** (runs to about September). Every term is one semester, so a course's term says
+  how many semesters after your first one it is. A term with no courses saved still counts.
+- Your Semester 1 is the November term found from, in this order: your *I'm in semester*
+  setting; a year/term tag in the course names (`2026-2027-T1-Y3-…` is Year 3, Term 1 =
+  Semester 5); when your LMS account was first used; your oldest course.
+- Once a course has a semester, it keeps it, and new courses are counted from it.
 - On the very first sync the app reads every course on both sites first, so it can number
   them all together. That sync takes a little longer.
 

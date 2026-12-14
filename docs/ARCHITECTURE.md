@@ -65,8 +65,10 @@ daily `--auto` task started it:
    again and saves the new token.
 3. **Collect.** Read enrolled courses (`core_enrol_get_users_courses`) on every site. In
    layout 3, `_plan_terms()` then gives each course without a stored semester one, from its
-   files' upload times (`semesters.py`); on the very first sync that means reading every
-   course on both sites before numbering them together. Then drop courses
+   files' upload times and UIT's November/June terms (`semesters.py`), and remembers when
+   the account was first used (`core_user_get_users_by_field`, `accounts` table); on the very
+   first sync that means reading every course on both sites before numbering them together.
+   Then drop courses
    excluded by semester or by hand, and read each course's contents, assignments and
    quizzes (`core_course_get_contents`, `mod_assign_get_assignments`,
    `mod_quiz_get_quizzes_by_courses`).

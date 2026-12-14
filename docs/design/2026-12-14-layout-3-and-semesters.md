@@ -23,16 +23,15 @@ Layout 2 put every course under `Semester N`, where N was the course code's firs
   - Start from the latest upload (`time_created`, else `time_modified`) and take the files within 150 days before it.
   - The run counts if it has at least 3 files or at least 25% of the course's files. Otherwise the latest file is a stray: drop it and retry.
   - Take the run's median, then `max(median, Moodle startdate)`.
-- **Terms:** all courses on both sites sorted by active time. A gap of more than 75 days starts a new term.
-- **Numbering:**
-  - Without a current semester, terms are 1..n.
-  - With `current_semester` set, the latest term gets that number. If that term is more than about 6 months old, the number drops by `round(age / 182 days)`. Earlier terms count down from there.
-  - A number never goes below 1.
-- **Stability:** `course_terms(ckey, active, semester, source)` stores every result. A stored course never changes, so its `active` time stays fixed as the reference for its neighbours.
-- **A new course**, in this order:
-  - It joins the nearest stored course within 75 days.
-  - If it is later than every stored course: latest + `max(1, round(gap / 182 days))`.
-  - If it is earlier than every stored course: earliest − 1.
+- **Terms (UIT calendar):** odd semesters start on 1 November and run to about March; even ones start on 1 June and run to about September. `term_index(t)` numbers them in order: 2·year for the term starting in November of that year (from 21 October, for pages opened early), 2·(year−1)+1 for June (1 May – 20 October), and January–April belong to the previous November. A term with no saved course still counts, so a student who skipped nothing never gets a gap filled in by guesswork.
+- **Numbering:** semester = `term_index(active) − first + 1`, never below 1. `first` is the term of the student's Semester 1, from the first of these that exists:
+  1. A stored automatic course (`source='time'`): `term_index(active) − (semester − 1)`. So stored numbers never change and new courses count on from them.
+  2. `current_semester`: the term we're in now is that semester.
+  3. Year/term tags in course names (`T1-Y3`, `Y3-T1` → 2·(Y−1)+T): each tagged course votes for `term_index(active) − (tag − 1)`; the most votes win (ties: the earlier term).
+  4. The account's first use (Moodle `firstaccess`, the earliest across sites, stored in `accounts(site, firstaccess)`), rounded up to a November term.
+  5. The earliest course that has files or a start date, rounded down to a November term.
+  6. Now.
+- **Stability:** `course_terms(ckey, active, semester, source)` stores every result. A stored course never changes.
 - **Manual fixes:** `source='you'` from Courses → Set semester…. Changing Settings → I'm in semester shifts every `'time'` course by the difference. Both then re-plan and move files.
 
 ## Sync
@@ -52,11 +51,11 @@ Layout 2 put every course under `Semester N`, where N was the course code's firs
 
 ## Calls made by the builder
 
-- A course with no files and no start date ("now") doesn't form a term of its own in a batch. It is placed afterwards by the new-course rule, so an empty old course can't push every number up by one.
-- A new course that falls between two stored terms, with no course within 75 days, counts half-years from the nearest course.
+- A course with no files and no start date ("now") is never used to find Semester 1, so an empty course can't shift every number; it is placed in the term we're in now.
+- `firstaccess` is asked for once per site; a site that refuses is skipped. It is rounded *up* to a November term (a student whose account opened in October starts in November), the earliest course *down* (a June course with nothing earlier means the student started the November before).
 - If no run of files qualifies at all (every file isolated), the median of all upload times is used.
 - A course whose contents couldn't be read gets a semester for that sync only and is retried next time.
 - The 1→2 move (`target=2`) is kept and its tests still run against it. The app always moves to layout 3.
 - Before a new course's first sync, the Courses tab shows it as "Not sorted yet".
 
-Checked on a copy of the real database: the archive's 25 courses fall into Semesters 1–4 (Jan 2025, Jul 2025, Dec 2025, Jul 2026), and the current LMS course into Semester 5, with or without `current_semester = 5`.
+Checked on a copy of the real database: the archive's 25 courses fall into Semesters 1–4 (the November 2024, June 2025, November 2025 and June 2026 terms), and the current LMS course into Semester 5, with or without `current_semester = 5`.

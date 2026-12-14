@@ -2,15 +2,19 @@
 
 The course code's first digit is the year, not the semester (CST-3115 is year 3 and the
 student's Semester 5), and teachers reuse course pages across years. So a course's time is
-when most of its files were uploaded, terms are groups of courses close in time, and terms
-are numbered in order. Everything here is pure: callers load and save the results.
+when most of its recent files were uploaded, that time falls in one term of the UIT
+calendar (Nov-Mar, Jun-Sep), and terms are counted from the student's Semester 1.
+Everything here is pure: callers load and save the results.
 
 A course key is "<site>:<course code>" ("lms:CST-3115"), or "<site>:<short name>" for a
 course without a code.
 """
 
+import re
 import statistics
 import time
+from collections import Counter
+from datetime import datetime
 
 from .naming import course_code, course_dir_name
 
@@ -18,8 +22,10 @@ DAY = 86400
 CLUSTER_DAYS = 150       # a course's files this close to its latest one form its current run
 MIN_CLUSTER = 3          # ... which counts if it has this many files
 MIN_SHARE = 0.25         # ... or this share of all the course's files
-TERM_GAP_DAYS = 75       # courses further apart than this belong to different terms
-HALF_YEAR_DAYS = 182     # one semester
+NOVEMBER_TERM_FROM = (10, 21)   # (month, day): odd semesters start 1 Nov
+JUNE_TERM_FROM = (5, 1)         # even semesters start 1 Jun
+
+clock = time.time               # tests replace this
 
 
 def current_semester(cfg: dict):
@@ -63,84 +69,93 @@ def active_time(times, startdate=None, now=None) -> int:
     if startdate:
         act = max(act, int(startdate)) if act is not None else int(startdate)
     if act is None:
-        act = int(now if now is not None else time.time())
+        act = int(now if now is not None else clock())
     return act
 
 
-def split_terms(actives: dict) -> list:
-    """Course keys grouped into terms, oldest first: a gap over TERM_GAP_DAYS starts a new one."""
-    terms, last = [], None
-    for key, t in sorted(actives.items(), key=lambda kv: (kv[1], kv[0])):
-        if last is None or t - last > TERM_GAP_DAYS * DAY:
-            terms.append([])
-        terms[-1].append(key)
-        last = t
-    return terms
+def term_index(t) -> int:
+    """The UIT term an instant falls in, as a number that goes up by one each term.
+
+    Odd semesters start on 1 November and run to about March (often into April); even
+    ones start on 1 June and run to about September (often into October). The breaks
+    are split so that a teacher getting a course ready in May or late October counts
+    for the term that is about to start. November terms are even numbers."""
+    d = datetime.fromtimestamp(int(t))
+    md = (d.month, d.day)
+    if md >= NOVEMBER_TERM_FROM:
+        return 2 * d.year
+    if md < JUNE_TERM_FROM:
+        return 2 * (d.year - 1)
+    return 2 * (d.year - 1) + 1
 
 
-def number_terms(term_times: list, current=None, now=None) -> list:
-    """Semester numbers for terms (each given by its latest course time), oldest first.
+# "2026-2027-T1-Y3-KE-CS-3115": year 3, term 1 = Semester 5. Only the new LMS has these.
+_TAG_RE = re.compile(r"(?<![A-Za-z0-9])(?:T(?P<t1>[12])[-_ ]?Y(?P<y1>[1-6])"
+                     r"|Y(?P<y2>[1-6])[-_ ]?T(?P<t2>[12]))(?![0-9])", re.I)
 
-    Without `current` they are 1..n. With it, the latest term is `current`, or fewer
-    semesters when that term is more than half a year old; earlier terms count down.
-    Never below 1."""
-    n = len(term_times)
-    if not n:
-        return []
+
+def tag_semester(*texts):
+    """The semester a course name's year/term tag stands for (T1-Y3 -> 5), or None."""
+    for text in texts:
+        m = _TAG_RE.search(text or "")
+        if m:
+            year, term = (m["y1"], m["t1"]) if m["y1"] else (m["y2"], m["t2"])
+            return 2 * (int(year) - 1) + int(term)
+    return None
+
+
+def first_term(actives: dict, known=None, current=None, now=None, weak=(), tags=None,
+               account_start=None) -> int:
+    """term_index() of the student's Semester 1, from the best evidence there is:
+
+    1. courses already numbered automatically (so numbers never change),
+    2. the "Current semester" setting (the term we're in now is that semester),
+    3. year/term tags in course names (T1-Y3 = Semester 5), by majority,
+    4. when the student's account was first used: Semester 1 is that November's term
+       (an account first used in a June term starts at the next November),
+    5. the earliest course; Semester 1 is always a November term, so a first course in a
+       June term was Semester 2."""
+    known = known or {}
+    auto = [(v[0], v[1]) for v in known.values()
+            if v[0] and (v[2] if len(v) > 2 else "time") == "time"]
+    if auto:
+        t, sem = max(auto)
+        return term_index(t) - (sem - 1)
     if current:
-        now = time.time() if now is None else now
-        age = now - term_times[-1]
-        back = round(age / (HALF_YEAR_DAYS * DAY)) if age > HALF_YEAR_DAYS * DAY else 0
-        last = int(current) - back
-    else:
-        last = n
-    return [max(1, last - (n - 1 - i)) for i in range(n)]
+        return term_index(clock() if now is None else now) - (int(current) - 1)
+    votes = Counter()
+    for k, sem in (tags or {}).items():
+        t = actives.get(k) or (known.get(k) or (None,))[0]
+        if t and sem:
+            votes[term_index(t) - (sem - 1)] += 1
+    if votes:
+        return max(votes, key=lambda a: (votes[a], -a))
+    if account_start:
+        i = term_index(account_start)
+        return i + i % 2
+    times = [t for k, t in actives.items() if k not in weak] or list(actives.values())
+    if times:
+        i = term_index(min(times))
+        return i - i % 2
+    return term_index(clock() if now is None else now)
 
 
-def _place(t, known: dict) -> int:
-    """Semester for one new course at time t, next to the courses already numbered."""
-    half = HALF_YEAR_DAYS * DAY
-    near_key = min(known, key=lambda k: (abs(known[k][0] - t), k))
-    near_t, near_sem = known[near_key]
-    if abs(near_t - t) <= TERM_GAP_DAYS * DAY:
-        return near_sem
-    latest = max(known.values(), key=lambda v: v[0])
-    earliest = min(known.values(), key=lambda v: v[0])
-    if t > latest[0]:
-        return latest[1] + max(1, round((t - latest[0]) / half))
-    if t < earliest[0]:
-        return max(1, earliest[1] - 1)
-    steps = max(1, round(abs(t - near_t) / half))   # between terms: count from the nearest
-    return max(1, near_sem + steps if t > near_t else near_sem - steps)
-
-
-def assign_semesters(actives: dict, known=None, current=None, now=None, weak=()) -> dict:
+def assign_semesters(actives: dict, known=None, current=None, now=None, weak=(), tags=None,
+                     account_start=None) -> dict:
     """Semesters for the courses in `actives` ({key: time}) that `known` doesn't have yet.
 
-    known: {key: (time, semester)} for courses already numbered; they keep their semester.
-    With nothing known, all courses are split into terms and numbered in one batch.
-    Otherwise each new course joins the nearest course within TERM_GAP_DAYS, or comes
-    after the latest (one semester per half year) or before the earliest (one less).
-    weak: courses whose time is only a guess ("now": no files, no start date). They don't
-    make terms of their own and are placed afterwards. Returns {key: semester}."""
-    known = dict(known or {})
+    known: {key: (time, semester[, source])} for courses already numbered; they keep their
+    semester, and automatic ones fix where Semester 1 is. Each new course gets the
+    semester of the term its time falls in, counted from Semester 1 (first_term()).
+    weak: courses whose time is only a guess ("now": no files, no start date); they never
+    decide where Semester 1 is. tags: {key: semester} from year/term tags.
+    account_start: when the student's account was first used. Returns {key: semester}."""
+    known = known or {}
     new = {k: t for k, t in actives.items() if k not in known}
-    out = {}
-    if not known and new:
-        batch = {k: t for k, t in new.items() if k not in weak} or dict(new)
-        terms = split_terms(batch)
-        nums = number_terms([max(batch[k] for k in term) for term in terms], current, now)
-        for term, n in zip(terms, nums):
-            for k in term:
-                out[k] = n
-                known[k] = (batch[k], n)
-    rest = [k for k in new if k not in out]
-    if rest:
-        dist = {k: min(abs(a - new[k]) for a, _ in known.values()) for k in rest}
-        for k in sorted(rest, key=lambda k: (dist[k], k)):
-            out[k] = _place(new[k], known)
-            known[k] = (new[k], out[k])
-    return out
+    if not new:
+        return {}
+    first = first_term(actives, known, current, now, weak, tags, account_start)
+    return {k: max(1, term_index(t) - first + 1) for k, t in new.items()}
 
 
 def shift_semesters(terms: dict, diff: int) -> dict:
