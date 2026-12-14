@@ -1,7 +1,7 @@
 """
 UIT LMS Downloader
 ==================
-Publisher: Hein Thu Aung (), UIT Student
+Publisher: Hein Thu Aung, UIT Student
 
 Downloads your course files from the UIT Moodle LMS (lms.uit.edu.mm and
 lms-archive.uit.edu.mm) and arranges them as

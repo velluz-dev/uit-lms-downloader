@@ -15,11 +15,11 @@ VSVersionInfo(
     StringFileInfo([
       StringTable(
         '040904B0',
-        [StringStruct('CompanyName', 'Hein Thu Aung (), UIT Student'),
+        [StringStruct('CompanyName', 'Hein Thu Aung, UIT Student'),
          StringStruct('FileDescription', 'UIT LMS Downloader'),
          StringStruct('FileVersion', '1.0.2'),
          StringStruct('InternalName', 'UIT LMS Downloader'),
-         StringStruct('LegalCopyright', 'Copyright 2026 Hein Thu Aung (), UIT Student'),
+         StringStruct('LegalCopyright', 'Copyright 2026 Hein Thu Aung, UIT Student'),
          StringStruct('OriginalFilename', 'UIT LMS Downloader.exe'),
          StringStruct('ProductName', 'UIT LMS Downloader'),
          StringStruct('ProductVersion', '1.0.2'),

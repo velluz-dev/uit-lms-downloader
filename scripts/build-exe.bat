@@ -1,6 +1,6 @@
 @echo off
 REM Builds "UIT LMS Downloader.exe" in the project folder. Run once; takes about a minute.
-REM Publisher: Hein Thu Aung (), UIT Student
+REM Publisher: Hein Thu Aung, UIT Student
 cd /d "%~dp0.."
 echo.
 echo  Building UIT LMS Downloader.exe ...

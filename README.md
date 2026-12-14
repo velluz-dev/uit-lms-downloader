@@ -1,6 +1,6 @@
 # UIT LMS Downloader
 
-**Version 1.0.0 · Publisher: Hein Thu Aung (), UIT Student**
+**Publisher: Hein Thu Aung, UIT Student**
 
 A small desktop app that runs only on your laptop. It downloads your **lectures, assignments, tutorials and tests** from **lms.uit.edu.mm** (and **lms-archive.uit.edu.mm**), sorts them into folders, and sends a Windows notification when new ones are uploaded:
 
@@ -269,4 +269,4 @@ MIT License, © 2026 Hein Thu Aung. You may use, change and share this app freel
 
 ---
 
-UIT LMS Downloader 1.0.0 · Published by **Hein Thu Aung ()**, UIT Student.
+UIT LMS Downloader · Published by **Hein Thu Aung**, UIT Student.

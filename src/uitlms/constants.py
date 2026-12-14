@@ -5,7 +5,7 @@ import subprocess
 
 APP_NAME = "UIT LMS Downloader"
 APP_VERSION = "1.0.2"
-PUBLISHER = "Hein Thu Aung ()"
+PUBLISHER = "Hein Thu Aung"
 PUBLISHER_ROLE = "UIT Student"
 UIT_TEAL = "#0e7c86"          # colours from the UIT logo
 UIT_TEAL_LIGHT = "#3fb3ba"    # teal for dark mode
