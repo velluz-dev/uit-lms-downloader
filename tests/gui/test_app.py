@@ -244,7 +244,9 @@ def test_login_dialog_validates_empty(app):
         dlg.destroy()
 
 
-def _pump_until(app, cond, seconds=3.0):
+def _pump_until(app, cond, seconds=30.0):
+    """Run the window until cond() holds. Returns as soon as it does; the long limit is
+    for slow machines (CI runners scanning every new file), not a wait."""
     import time
     end = time.time() + seconds
     while time.time() < end and not cond():
