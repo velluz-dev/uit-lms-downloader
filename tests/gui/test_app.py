@@ -1,4 +1,5 @@
 import json
+import tkinter as tk
 
 import pytest
 
@@ -560,15 +561,19 @@ def test_current_semester_shifts_automatic_courses(app):
     assert app.cfg["current_semester"] == 6
 
 
-def test_settings_shows_timeline(app):
+def test_settings_has_no_semester_list(app):
     _terms_world(app)
     app.refresh_terms()
-    page = app.pages["settings"]
-    assert _pump_until(app, lambda: page.timeline_rows)
-    texts = [t for t in page.timeline_rows]
-    assert texts[0].startswith("Semester 1") and "CST-1101" in texts[0]
-    assert texts[-1].startswith("Semester 5") and "CST-3115" in texts[-1]
-    assert "(you)" in texts[1]                               # CST-2402 was set by hand
+    assert _pump_until(app, lambda: app.terms)
+    texts, todo = [], [app.pages["settings"]]
+    while todo:
+        w = todo.pop()
+        todo.extend(w.winfo_children())
+        if isinstance(w, tk.Label):
+            texts.append(w.cget("text"))
+    assert "I'm in semester" in texts                        # the number box stays
+    assert not [t for t in texts if t.startswith("Semester ") or "CST-" in t
+                or "comes from when" in t]
 
 
 def test_type_menu_waits_while_busy(app, monkeypatch):

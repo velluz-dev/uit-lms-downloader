@@ -345,7 +345,6 @@ class App:
             return
         self.terms = terms
         self.pages["courses"].set_courses(self.state["courses"])
-        self.pages["settings"].show_timeline(terms)
 
     def semester_of(self, site, crs):
         """A course's semester for the Courses tab: worked out from upload dates in layout 3
