@@ -21,9 +21,16 @@ def test_notification_texts_groups_tutorials():
             ("Tutorials", "CS-1024 X", "t3.pdf", "new"),
             ("Lectures", "CST-4105 Java", "a.pdf", "new")]
     toasts = notification_texts(news, [], 0)
-    assert toasts[0] == ("New tutorials on UIT LMS (3)", "CST-4105: t1.pdf",
-                         "CST-4105: t2.pdf (updated)  +1 more")
+    assert toasts[0] == ("New tutorials on UIT LMS (3)", "CST-4105 Java: t1.pdf",
+                         "CST-4105 Java: t2.pdf (updated)  +1 more")
     assert "1 lecture" in toasts[1][1]
+
+
+def test_notification_names_the_course():
+    news = [("Lectures", "UIT_lms/Semester 5/CST-3115 Linear Algebra", "a.pdf", "new")]
+    assert notification_texts(news, [], 0)[0][2] == "CST-3115 Linear Algebra: a.pdf"
+    long = "UIT_lms/Semester 5/CST-3115 " + "Very Long Course Name " * 4
+    assert len(notification_texts([("Lectures", long, "a.pdf", "new")], [], 0)[0][2]) < 60
 
 
 def _seed(root):

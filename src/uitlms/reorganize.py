@@ -17,12 +17,12 @@ from typing import NamedTuple
 
 from .classify import Decision, apply_majority, classify
 from .constants import SITES, STATE_DIR
-from .db import TERM_TABLES, assign_terms_from_db, open_db, stable_course_dir
-from .layout import SITE_DIRS, course_dir3, layout_of, section_dir, target_rel
-from .naming import fmt_time, unique_path
+from .db import TERM_TABLES, assign_terms_from_db, course_title, open_db, stable_course_dir
+from .layout import SITE_DIRS, course_dir3, dir_semester, layout_of, section_dir, target_rel
+from .naming import course_code, fmt_time, unique_path
 from .naming import prune_empty as _prune
 from .reader import read_doc
-from .semesters import course_key, course_name, current_semester
+from .semesters import course_key, current_semester
 
 LATEST = 3
 
@@ -72,7 +72,7 @@ def _course_map(db, target=LATEST, cfg=None) -> dict:
     folder on each. Layout 3 first gives every course a semester (see semesters.py)."""
     if target >= 3:
         keys, terms = assign_terms_from_db(db, current_semester(cfg))
-        return {k: course_dir3(k[0], course_name(ck), terms[ck][1] if ck in terms else None)
+        return {k: course_dir3(k[0], course_title(db, ck, fallback=k[1:]), terms[ck][1] if ck in terms else None)
                 for k, ck in keys.items() if k[0] in SITE_DIRS}
     known = {(r["site"], r["folder"]): (r["shortname"], r["fullname"])
              for r in db.execute("SELECT site, folder, shortname, fullname FROM courses")}
@@ -114,19 +114,22 @@ def _sub_folders(r, parts, saved) -> list:
 
 
 def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True,
-               target=LATEST) -> list:
+               target=LATEST, cmap=None) -> list:
     """only_old (default): just the files not yet in the target layout. only_old=False also
     re-plans files already there (after a semester fix), keeping their Moodle folders.
+    cmap: only the files of these courses ({(site, course): new folder}).
     A file whose stored sort decision matches its content hash isn't read again."""
     root = Path(root)
-    cmap = _course_map(db, target, cfg)
+    only = cmap is not None
+    cmap = cmap if only else _course_map(db, target, cfg)
     db.commit()                          # keep the course folders / semesters chosen above
     stored = {(r["site"], r["key"]): r for r in db.execute(
         "SELECT site, key, category, source, sure, sha256, sub FROM sorting")}
     rows = [r for r in db.execute(
         "SELECT site, key, course, week, module, filename, rel_path, sha256 FROM files "
         "WHERE rel_path IS NOT NULL") if (root / r["rel_path"]).exists()
-        and not (only_old and layout_of(r["rel_path"]) >= target)]
+        and not (only_old and layout_of(r["rel_path"]) >= target)
+        and not (only and (r["site"], r["course"]) not in cmap)]
     found = []
     for i, r in enumerate(rows, 1):
         if stop is not None and stop.is_set():
@@ -143,7 +146,8 @@ def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True,
                          read_doc(root / r["rel_path"]), is_assign=r["key"].startswith("assign:"))
         new_course = cmap.get((r["site"], r["course"]))
         if not new_course:
-            new_course = (course_dir3(r["site"], course_name(course_key(r["site"], r["course"] or "")),
+            new_course = (course_dir3(r["site"], course_title(db, course_key(r["site"], r["course"] or ""),
+                                                   fallback=(r["course"] or "",)),
                                       None) if target >= 3 else stable_course_dir(db, r["course"] or ""))
         found.append((r, parts[-1], sub, new_course, d))
         if progress:
@@ -157,6 +161,48 @@ def plan_moves(root: Path, db, cfg, progress=None, stop=None, only_old=True,
         moves.append(Move(r["site"], r["key"], r["rel_path"], new_rel, new_course, d.category,
                           d.source, d.sure, sub))
     return moves
+
+
+def _old_names(root: Path) -> dict:
+    """{course key: [old course folder names]} from the reorganize log, whose lines say
+    where each file moved from ('LMS Archive/CST-1201-D - CST-1201_Calculus/...')."""
+    sites = {v: k for k, v in SITE_DIRS.items()}
+    out = {}
+    try:
+        lines = (root / STATE_DIR / "reorganize-log.txt").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        old, sep, new = line.partition(" -> ")
+        new = new.split("   (")[0].split("/")
+        if not sep or len(new) < 3 or new[0] not in sites:
+            continue
+        code = course_code(new[2])
+        name = next((p for p in old.split("/") if code and course_code(p) == code), None)
+        if name:
+            out.setdefault(f"{sites[new[0]]}:{code}", set()).add(name)
+    return {k: sorted(v, key=len, reverse=True) for k, v in out.items()}
+
+
+def plan_renames(root: Path, db, cfg, stop=None) -> MovePlan:
+    """Moves for courses already in the newest layout whose folder should be named
+    differently now (an earlier version named them with the code alone). Files still in an
+    older layout are left for the one-time reorganize the student is asked about."""
+    cmap, logged = {}, None
+    for table in TERM_TABLES:
+        for site, course in db.execute(f"SELECT DISTINCT site, course FROM {table}"):
+            if course and site in SITE_DIRS and layout_of(course) >= LATEST:
+                if logged is None:
+                    logged = _old_names(Path(root))
+                ck = course_key(site, course)
+                new = course_dir3(site, course_title(db, ck, fallback=(course, *logged.get(ck, ())[:1])),
+                                  dir_semester(course))
+                if new != course:
+                    cmap[(site, course)] = new
+    db.commit()
+    if not cmap:
+        return MovePlan()
+    return plan_moves(root, db, cfg, stop=stop, only_old=False, cmap=cmap)
 
 
 def apply_moves(root: Path, db, moves, log, progress=None, stop=None) -> dict:

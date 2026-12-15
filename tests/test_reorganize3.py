@@ -79,11 +79,11 @@ def by_key(moves):
 def test_plan_1_to_3(old1, cfg):
     root, db, _ = old1
     moves = by_key(reorg.plan_moves(root, db, cfg))
-    assert moves["mod:0:/T0.pdf"].new_rel == "Archive/Semester 1/CST-4104/Tuto/Tutorial_0.pdf"
+    assert moves["mod:0:/T0.pdf"].new_rel == "Archive/Semester 1/CST-4104 Artificial Intelligence/Tuto/Tutorial_0.pdf"
     assert moves["mod:5:/color.pl"].new_rel == \
-        "Archive/Semester 1/CST-4104/Lecture/Prolog Materials (SW, note)/color.pl"
-    assert moves["mod:10:/L0.pdf"].new_rel == "UIT_lms/Semester 2/CST-3115/Lecture/Week 01/Lecture 0.pdf"
-    assert moves["mod:10:/L0.pdf"].course == "UIT_lms/Semester 2/CST-3115"
+        "Archive/Semester 1/CST-4104 Artificial Intelligence/Lecture/Prolog Materials (SW, note)/color.pl"
+    assert moves["mod:10:/L0.pdf"].new_rel == "UIT_lms/Semester 2/CST-3115 Software Engineering/Lecture/Week 01/Lecture 0.pdf"
+    assert moves["mod:10:/L0.pdf"].course == "UIT_lms/Semester 2/CST-3115 Software Engineering"
     assert "mod:6:/copy.pdf" not in moves
     assert {k: v[1] for k, v in load_terms(db).items()} == {"archive:CST-4104": 1, "lms:CST-3115": 2}
 
@@ -92,23 +92,23 @@ def test_plan_1_to_3_with_current_semester(old1, cfg):
     root, db, _ = old1
     cfg["current_semester"] = 5
     moves = by_key(reorg.plan_moves(root, db, cfg))
-    assert moves["mod:10:/L0.pdf"].new_rel.startswith("UIT_lms/Semester 5/CST-3115/Lecture/")
-    assert moves["mod:0:/T0.pdf"].new_rel.startswith("Archive/Semester 4/CST-4104/Tuto/")
+    assert moves["mod:10:/L0.pdf"].new_rel.startswith("UIT_lms/Semester 5/CST-3115 Software Engineering/Lecture/")
+    assert moves["mod:0:/T0.pdf"].new_rel.startswith("Archive/Semester 4/CST-4104 Artificial Intelligence/Tuto/")
 
 
 def test_apply_1_to_3(old1, cfg):
     root, db, mine = old1
     counts = reorg.apply_moves(root, db, reorg.plan_moves(root, db, cfg), log=lambda m: None)
     assert counts == {"moved": 7, "unchanged": 0, "skipped": 0, "failed": 0}
-    ai = "Archive/Semester 1/CST-4104/Tuto/Tutorial_0.pdf"
+    ai = "Archive/Semester 1/CST-4104 Artificial Intelligence/Tuto/Tutorial_0.pdf"
     assert (root / ai).exists()
     assert db.execute("SELECT dup_of FROM files WHERE key='mod:6:/copy.pdf'").fetchone()[0] == ai
     assert db.execute("SELECT rel_path FROM local_hashes").fetchone()[0] == ai
     assert dict(db.execute("SELECT site, course FROM assignments").fetchall()) == \
-        {"archive": "Archive/Semester 1/CST-4104", "lms": "UIT_lms/Semester 2/CST-3115"}
-    assert db.execute("SELECT course FROM links").fetchone()[0] == "UIT_lms/Semester 2/CST-3115"
+        {"archive": "Archive/Semester 1/CST-4104 Artificial Intelligence", "lms": "UIT_lms/Semester 2/CST-3115 Software Engineering"}
+    assert db.execute("SELECT course FROM links").fetchone()[0] == "UIT_lms/Semester 2/CST-3115 Software Engineering"
     assert {r[0] for r in db.execute("SELECT DISTINCT course FROM files")} == \
-        {"Archive/Semester 1/CST-4104", "UIT_lms/Semester 2/CST-3115"}
+        {"Archive/Semester 1/CST-4104 Artificial Intelligence", "UIT_lms/Semester 2/CST-3115 Software Engineering"}
     assert db.execute("SELECT category FROM files WHERE key='mod:0:/T0.pdf'").fetchone()[0] == "Tutorials"
     assert mine.read_text() == "mine"                                # hand-added file untouched
     assert not (root / AI1).exists() and not (root / "LMS Archive").exists()
@@ -124,8 +124,8 @@ def test_same_code_on_both_sites_gets_a_folder_per_site(old1, cfg):
         week="Week 01", t=T0)
     db.commit()
     moves = by_key(reorg.plan_moves(root, db, cfg))
-    assert moves["mod:20:/x.pdf"].new_rel.startswith("UIT_lms/Semester 2/CST-4104/Lecture/")
-    assert moves["mod:0:/T0.pdf"].new_rel.startswith("Archive/Semester 1/CST-4104/")
+    assert moves["mod:20:/x.pdf"].new_rel.startswith("UIT_lms/Semester 2/CST-4104 Artificial Intelligence/Lecture/")
+    assert moves["mod:0:/T0.pdf"].new_rel.startswith("Archive/Semester 1/CST-4104 Artificial Intelligence/")
 
 
 def test_apply_clears_empty_leftover_folders(old1, cfg):
@@ -167,11 +167,11 @@ def test_plan_2_to_3_reuses_stored_decisions(old2, cfg, monkeypatch):
     root, db = old2
     monkeypatch.setattr(reorg, "read_doc", lambda *a, **k: pytest.fail("re-read a sorted file"))
     moves = by_key(reorg.plan_moves(root, db, cfg))
-    assert moves["mod:1:/AI.pdf"].new_rel == "Archive/Semester 1/CST-4104/Tuto/AI.pdf"
+    assert moves["mod:1:/AI.pdf"].new_rel == "Archive/Semester 1/CST-4104 Artificial Intelligence/Tuto/AI.pdf"
     assert (moves["mod:1:/AI.pdf"].category, moves["mod:1:/AI.pdf"].source) == ("Tutorials", "section")
     assert moves["mod:2:/a.pdf"].new_rel == \
-        "Archive/Semester 1/CST-4104/Lecture/03 Search Strategies Explained In Depth/Week3 Pack/a.pdf"
-    assert moves["mod:3:/L.pdf"].new_rel == "UIT_lms/Semester 2/CST-3115/Lecture/L.pdf"
+        "Archive/Semester 1/CST-4104 Artificial Intelligence/Lecture/03 Search Strategies Explained In Depth/Week3 Pack/a.pdf"
+    assert moves["mod:3:/L.pdf"].new_rel == "UIT_lms/Semester 2/CST-3115 Software Engineering/Lecture/L.pdf"
 
 
 def test_changed_file_is_sorted_again(old2, cfg, monkeypatch):
@@ -199,12 +199,12 @@ def test_semester_fix_moves_course_and_replans_fast(old2, cfg, monkeypatch):
     moves = reorg.plan_moves(root, db, cfg, only_old=False)
     counts = reorg.apply_moves(root, db, moves, log=lambda m: None)
     assert counts["moved"] == 2 and counts["unchanged"] == 1
-    assert (root / "Archive/Semester 4/CST-4104/Tuto/AI.pdf").exists()
-    assert (root / "Archive/Semester 4/CST-4104/Lecture/03 Search Strategies Explained In Depth"
+    assert (root / "Archive/Semester 4/CST-4104 Artificial Intelligence/Tuto/AI.pdf").exists()
+    assert (root / "Archive/Semester 4/CST-4104 Artificial Intelligence/Lecture/03 Search Strategies Explained In Depth"
                    "/Week3 Pack/a.pdf").exists()
     assert not (root / "Archive/Semester 1").exists()
     assert {r[0] for r in db.execute("SELECT course FROM files WHERE site='archive'")} == \
-        {"Archive/Semester 4/CST-4104"}
+        {"Archive/Semester 4/CST-4104 Artificial Intelligence"}
 
 
 def test_locked_file_skipped_and_retried(old2, cfg, monkeypatch):
@@ -219,7 +219,7 @@ def test_locked_file_skipped_and_retried(old2, cfg, monkeypatch):
     left = reorg.plan_moves(root, db, cfg)
     assert [m.key for m in left] == ["mod:1:/AI.pdf"]
     reorg.apply_moves(root, db, left, log=lambda m: None)
-    assert (root / "Archive/Semester 1/CST-4104/Tuto/AI.pdf").exists()
+    assert (root / "Archive/Semester 1/CST-4104 Artificial Intelligence/Tuto/AI.pdf").exists()
     assert not (root / AI2).exists()
 
 
@@ -227,3 +227,28 @@ def test_finish_layout_resets_semester_choices():
     c = {"layout": 2, "semesters": [4], "semesters_seen": {"lms": [4]}, "excluded_courses": {"lms": ["3"]}}
     reorg.finish_layout(c)
     assert c == {"layout": 3, "semesters": [], "semesters_seen": {}, "excluded_courses": {"lms": ["3"]}}
+
+
+def test_renames_take_names_from_the_reorganize_log(cfg):
+    """Courses whose Moodle names aren't stored get them from the old folders the
+    one-time reorganize moved them out of."""
+    root = Path(cfg["root"])
+    db = open_db(root)
+    try:
+        add(db, root, "archive", "mod:1:/x.pdf", "Archive/Semester 1/CST-1201",
+            "Archive/Semester 1/CST-1201/Lecture/x.pdf", sha="s1")
+        db.execute("INSERT INTO sorting VALUES('archive','mod:1:/x.pdf','Lectures','name',1,'s1','[]')")
+        add(db, root, "lms", "mod:2:/y.pdf", "UIT_lms/Semester 5/CST-3115",
+            "UIT_lms/Semester 5/CST-3115/Lecture/y.pdf")
+        db.commit()
+        (root / ".uitlms" / "reorganize-log.txt").write_text(
+            "\n=== 2026-12-14 09:50 ===\n"
+            "LMS Archive/CST-1201-D - CST-1201_Calc/Lectures/x.pdf -> Archive/Semester 1/CST-1201/Lecture/x.pdf\n"
+            "LMS Archive/CST-1201-D - CST-1201_Calculus/Lectures/z.pdf -> Archive/Semester 1/CST-1201/Lecture/z.pdf\n",
+            encoding="utf-8")
+        moves = reorg.plan_renames(root, db, cfg)
+        assert moves.courses == {("archive", "Archive/Semester 1/CST-1201"):
+                                 "Archive/Semester 1/CST-1201 Calculus"}
+        assert [m.new_rel for m in moves] == ["Archive/Semester 1/CST-1201 Calculus/Lecture/x.pdf"]
+    finally:
+        db.close()

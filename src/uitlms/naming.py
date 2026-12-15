@@ -125,7 +125,8 @@ def _name_segments(text: str, code):
     for seg in text.split(" - "):
         seg = seg.strip()
         if code:
-            seg = re.sub(r"^" + _CODE_RE.pattern + r"[-_ ]*", "", seg, flags=re.I)
+            # the code and anything before it ("2026-2027-T1-Y3-KE-CST-3115-Sec-D")
+            seg = re.sub(r"^.*?" + _CODE_RE.pattern + r"[-_ ]*", "", seg, count=1, flags=re.I)
         prev = None
         while prev != seg:
             prev, seg = seg, _TAG_RE.sub("", seg, count=1)

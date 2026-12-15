@@ -7,8 +7,8 @@ import threading
 from pathlib import Path
 
 from .constants import NO_WINDOW, STATE_DIR
-from .naming import course_code, course_dir
-from .semesters import active_time, assign_semesters, course_key, tag_semester
+from .naming import course_code, course_dir, course_dir_name
+from .semesters import active_time, assign_semesters, course_key, course_name, tag_semester
 
 
 SCHEMA = """
@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS sorting(
   PRIMARY KEY(site, key));
 CREATE TABLE IF NOT EXISTS course_dirs(
   code TEXT PRIMARY KEY, dir TEXT);
+CREATE TABLE IF NOT EXISTS course_titles(
+  ckey TEXT PRIMARY KEY, title TEXT);
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER, finished INTEGER,
   summary TEXT);
@@ -63,6 +65,27 @@ def stable_course_dir(db, *texts) -> str:
         return row[0]
     db.execute("INSERT INTO course_dirs(code, dir) VALUES(?, ?)", (code, new))
     return new
+
+
+def course_title(db, ckey, *texts, fallback=()) -> str:
+    """A course's folder name in layout 3: 'CST-3115 Linear Algebra'. Made from its Moodle
+    names (texts, else the courses table, else fallback such as an older folder name) and
+    kept once it has more than the code, so a teacher renaming the course never splits its
+    folder. Just the code while no name is known."""
+    row = db.execute("SELECT title FROM course_titles WHERE ckey=?", (ckey,)).fetchone()
+    if row:
+        return row[0]
+    if not any(texts):
+        site = ckey.split(":", 1)[0]
+        texts = next((tuple(r) for r in db.execute(
+            "SELECT shortname, fullname FROM courses WHERE site=? ORDER BY id", (site,))
+            if course_key(site, *r) == ckey), ())
+    if not any(texts):
+        texts = tuple(fallback)
+    title = course_dir_name(*texts) if any(texts) else course_name(ckey)
+    if title != course_name(ckey):
+        db.execute("INSERT INTO course_titles(ckey, title) VALUES(?, ?)", (ckey, title))
+    return title
 
 
 TERM_TABLES = ("files", "assignments", "tests", "links")

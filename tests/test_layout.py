@@ -67,6 +67,11 @@ def test_course_dir_name_from_moodle():
     assert course_dir_name("CST-4104", "") == "CST-4104"
 
 
+def test_course_dir_name_drops_a_year_tag_before_the_code():
+    assert course_dir_name("2026-2027-T1-Y3-KE-CST-3115-Sec-D", "CST-3115 Linear Algebra") == \
+        "CST-3115 Linear Algebra"
+
+
 def test_course_dir_name_without_code():
     assert course_dir_name("Library Orientation", "") == "Library Orientation"
     assert course_dir_name("", "") == "Course"

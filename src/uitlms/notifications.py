@@ -1,7 +1,6 @@
 """Windows toast notifications after a sync."""
 
 import os
-import re
 import subprocess
 
 from .naming import fmt_time
@@ -39,10 +38,12 @@ def notify(title: str, line1: str = "", line2: str = "") -> bool:
     return True
 
 
-def _short_course(course: str) -> str:
-    last = course.split("/")[-1]
-    m = re.match(r"[A-Za-z]{2,5}-?\d{3,5}", last)
-    return m.group(0) if m else last[:24]
+def _short_course(course: str, cap: int = 40) -> str:
+    """'CST-3115 Linear Algebra' from a course folder string, cut at a word to fit cap."""
+    last = course.split("/")[-1].strip()
+    if len(last) > cap:
+        last = last[:cap + 1].rsplit(" ", 1)[0].rstrip(" -") + "…"
+    return last
 
 
 def _plural(n, word):

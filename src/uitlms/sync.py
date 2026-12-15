@@ -11,7 +11,8 @@ from pathlib import Path
 from .classify import Decision, apply_majority, classify
 from .constants import ARCHIVE_EXTS, EXEC_EXTS, INDEX_FILES, SITES, STATE_DIR
 from .config import save_config
-from .db import account_start, load_terms, open_db, save_account, save_term, stable_course_dir
+from .db import (account_start, course_title, load_terms, open_db, save_account, save_term,
+                 stable_course_dir)
 from .index_page import write_index
 from .layout import course_dir3, target_rel
 from .moodle import Moodle, MoodleError, clean_url, connect, has_login
@@ -30,6 +31,7 @@ from .naming import (
     week_folder,
 )
 from .notifications import notify_summary
+from .reorganize import apply_moves, plan_renames
 from .reader import read_doc
 from . import semesters
 from .semesters import (active_time, assign_semesters, course_key, course_name,
@@ -552,6 +554,8 @@ class Syncer:
                 if terms is None:
                     self.log("Stopped.")
                     conns = []
+                else:
+                    self._rename_courses(db)
             for site, m, courses in conns:
                 if self.layout >= 3:
                     sem_of = lambda c, site=site: terms[(site, c["id"])][1]   # noqa: E731
@@ -575,8 +579,10 @@ class Syncer:
                     self.log(f"  Semester filter ({sems}): syncing {len(courses)} of {n_all} course(s).")
                 extra = {}
                 if self.layout >= 3:
-                    extra["dirs"] = {c["id"]: course_dir3(site, course_name(terms[(site, c["id"])][0]),
-                                                          terms[(site, c["id"])][1]) for c in courses}
+                    extra["dirs"] = {c["id"]: course_dir3(
+                        site, course_title(db, terms[(site, c["id"])][0], c.get("shortname"),
+                                           c.get("fullname")), terms[(site, c["id"])][1])
+                        for c in courses}
                 all_items += [(m, it) for it in self._collect(m, site, courses, db, **extra)]
 
             total = len(all_items)
@@ -615,6 +621,17 @@ class Syncer:
         finally:
             db.close()
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def _rename_courses(self, db):
+        """Course folders named with the code alone get the course's name ('CST-3115' ->
+        'CST-3115 Linear Algebra') before anything new is saved into them."""
+        moves = plan_renames(self.root, db, self.cfg, stop=self.stop_flag)
+        if not moves.courses or self.stop_flag.is_set():
+            return
+        self.log(f"Adding course names to {len(moves.courses)} course folder(s)…")
+        c = apply_moves(self.root, db, moves, self.log, stop=self.stop_flag)
+        self.log(f"  {c['moved']} file(s) moved." + (f" {c['skipped']} were open in another "
+                 "program and stay where they are." if c["skipped"] else ""))
 
     def _append_log(self, started):
         try:
