@@ -20,6 +20,11 @@ DEFAULT_CONFIG = {
     "notify": True,            # Windows notification when new files appear
     "auto_sync": False,
     "auto_time": "20:00",
+    # Updates (exe only): check GitHub once a day; Later hides the banner until update_snooze.
+    "check_updates": True,
+    "update_checked": 0,
+    "update_latest": "",
+    "update_snooze": 0,
     # 1 = old folders (Site/Course/Type/Week), 2 = Semester/Course/Type/[topic].
     "layout": 1,
     # Keywords are matched against the file name first, then the activity

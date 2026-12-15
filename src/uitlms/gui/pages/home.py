@@ -61,6 +61,12 @@ class HomePage(tk.Frame):
                                     tone="info", icon="folder",
                                     secondary=("Not now", self.hide_layout_banner))
 
+        # ---- a newer version on GitHub (exe only)
+        self.update_var = tk.StringVar()
+        self.update_banner = Banner(page, th, self.update_var, "Update now", app.update_now,
+                                    tone="info", icon="sync",
+                                    secondary=("Later", app.update_later))
+
         # ---- metric cards
         self.metrics = tk.Frame(page, bg=c["bg"])
         self.metrics.pack(fill="x", pady=(gap, 0))
@@ -266,6 +272,13 @@ class HomePage(tk.Frame):
 
     def hide_layout_banner(self):
         self.layout_banner.pack_forget()
+
+    def show_update_banner(self, version):
+        self.update_var.set(f"Version {version} is available.")
+        self.update_banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
+
+    def hide_update_banner(self):
+        self.update_banner.pack_forget()
 
     def type_menu(self, rid, x, y):
         """Right-click on a recent file: move it to another type folder."""

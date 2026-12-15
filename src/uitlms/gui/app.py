@@ -6,14 +6,16 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import traceback
+import webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import messagebox
 
 from ..config import DEFAULT_CONFIG, load_config, save_config
-from ..constants import APP_NAME, SITES, STATE_DIR
+from ..constants import APP_NAME, APP_VERSION, SITES, STATE_DIR
 from ..db import load_terms, open_db, save_term
 from ..credentials import delete_login, delete_password, keyring_ok, load_login, load_password
 from ..index_page import write_index
@@ -27,11 +29,19 @@ from ..reorganize import _prune, apply_moves, finish_layout, needs_reorganize, p
 from ..scheduler import schedule_daily, unschedule_daily
 from ..semesters import course_key, current_semester, latest_semester, shift_semesters
 from ..sync import Syncer
+from ..updater import (RELEASES_PAGE, UpdateError, cleanup_old, download_update, folder_writable,
+                       is_newer, latest_release, relaunch, swap_in)
 from .dashboard import dashboard_data
 from .theme import ICONS, Theme, enable_dpi_awareness, resolve_mode
 from .widgets import Dropdown, MenuButton, Tabs
 
 LOG_PREFIXES = ("+ ", "~ ", "= ", "? ", "! ", "- ")
+FROZEN = getattr(sys, "frozen", False)      # running as the .exe: only then it updates itself
+DAY = 86400
+
+
+def _exe() -> Path:
+    return Path(sys.executable)
 
 
 class App:
@@ -49,6 +59,7 @@ class App:
         self.waiting_loaded = False
         self._busy_jobs = 0              # worker jobs running; busy while any is
         self.layout_pending = 0          # files waiting for the one-time folder move
+        self.update_release = None       # newest release found this run (updater.Release)
         self.terms = {}                  # layout 3: course key -> (active, semester, source)
         self._owns_root = root is None
         self.win = root if root is not None else tk.Tk()
@@ -167,6 +178,7 @@ class App:
             self.pages["queue"].apply(self.waiting)
         if self.layout_pending:
             home.show_layout_banner(self.layout_pending)
+        self._show_update_if_due()
 
     def close(self):
         try:
@@ -194,6 +206,82 @@ class App:
             self.in_thread(self.load_courses)
         else:
             self.win.after(400, lambda: self.open_login("lms"))
+        self.start_updates()
+
+    # ================================================================ updates
+    def start_updates(self):
+        """Exe only: tidy up after an update, check GitHub at most once a day (quietly, in
+        the background) and show the banner if a newer version is known."""
+        if not FROZEN:
+            return
+        cleanup_old(_exe())
+        now = int(time.time())
+        if self.cfg.get("check_updates", True) and now - int(self.cfg.get("update_checked") or 0) >= DAY:
+            self.cfg["update_checked"] = now
+            self.save_cfg()
+            self.bg(latest_release, self._apply_update_check)
+        self._show_update_if_due()
+
+    def _apply_update_check(self, rel):
+        if rel is None or isinstance(rel, Exception):
+            return
+        self.update_release = rel
+        self.cfg["update_latest"] = rel.version
+        self.save_cfg()
+        self._show_update_if_due()
+
+    def _show_update_if_due(self):
+        home = self.pages.get("home")
+        if home is None:
+            return
+        latest = self.cfg.get("update_latest") or ""
+        if (FROZEN and self.cfg.get("check_updates", True) and is_newer(latest, APP_VERSION)
+                and time.time() >= int(self.cfg.get("update_snooze") or 0)):
+            home.show_update_banner(latest)
+        else:
+            home.hide_update_banner()
+
+    def update_later(self):
+        self.cfg["update_snooze"] = int(time.time()) + DAY
+        self.save_cfg()
+        self._show_update_if_due()
+
+    def update_now(self):
+        if self.state["busy"]:
+            self.log("Wait for the sync to finish, then update.")
+            return
+        exe = _exe()
+        if not folder_writable(exe.parent):         # e.g. under Program Files: do it by hand
+            webbrowser.open(RELEASES_PAGE)
+            return
+        self.stop.clear()
+
+        def work():
+            self.q.put(("call", lambda: self.pages["home"].set_status("Downloading update…")))
+            rel = self.update_release or latest_release()
+            if rel is None:
+                self.log("Couldn't reach GitHub. Try again later.")
+                return
+            try:
+                new = download_update(rel, exe, progress=lambda d, t: self.q.put(("prog", (d, t))))
+            except UpdateError as e:
+                self.q.put(("call", lambda e=e: self._update_failed(e)))
+                return
+            self.q.put(("call", lambda: self._finish_update(exe, new)))
+        self.in_thread(work)
+
+    def _update_failed(self, error):
+        self.log(f"Update failed: {error}")
+        messagebox.showinfo(APP_NAME, str(error), parent=self.win)
+
+    def _finish_update(self, exe, new):
+        try:
+            swap_in(exe, new)
+        except UpdateError as e:
+            self._update_failed(e)
+            return
+        relaunch(exe)
+        self.close()
 
     # ================================================================ navigation
     def select_tab(self, key):

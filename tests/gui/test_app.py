@@ -1,10 +1,12 @@
 import json
+import time
 import tkinter as tk
 
 import pytest
 
 from uitlms.config import DEFAULT_CONFIG
 import uitlms.gui.app as appmod
+from uitlms.updater import RELEASES_PAGE, Release, UpdateError
 
 
 @pytest.fixture
@@ -647,3 +649,166 @@ def test_set_type_db_failure_moves_file_back(app, monkeypatch):
     assert _pump_until(app, lambda: errors)
     assert (root / old).exists()
     assert not (root / course / "Tutorials").exists()
+
+
+# ---------------------------------------------------------------- updates
+REL = Release("9.9.9", "https://github.com/x/releases/tag/v9.9.9", "exe-url", "sums-url")
+
+
+@pytest.fixture
+def exe_app(app, monkeypatch, tmp_path):
+    """The app as if it were running from the exe at tmp_path/'UIT LMS Downloader.exe'."""
+    exe = tmp_path / "UIT LMS Downloader.exe"
+    exe.write_bytes(b"old")
+    monkeypatch.setattr(appmod, "FROZEN", True)
+    monkeypatch.setattr(appmod, "_exe", lambda: exe)
+    app.exe = exe
+    return app
+
+
+def _update_shown(app):
+    return app.pages["home"].update_banner.winfo_manager() == "pack"
+
+
+def test_start_checks_once_a_day_and_shows_banner(exe_app, monkeypatch):
+    app, calls = exe_app, []
+    monkeypatch.setattr(appmod, "latest_release", lambda: calls.append(1) or REL)
+    app.start_updates()
+    assert _pump_until(app, lambda: _update_shown(app))
+    assert app.cfg["update_latest"] == "9.9.9" and app.cfg["update_checked"] > 0
+    assert "9.9.9" in app.pages["home"].update_var.get()
+    app.start_updates()                                   # same day: no second request
+    app.win.update()
+    assert calls == [1]
+
+
+def test_saved_newer_version_shows_without_checking(exe_app, monkeypatch):
+    app = exe_app
+    app.cfg.update(update_latest="9.9.9", update_checked=int(time.time()))
+    monkeypatch.setattr(appmod, "latest_release", lambda: pytest.fail("checked"))
+    app.start_updates()
+    app.win.update()
+    assert _update_shown(app)
+
+
+def test_start_removes_leftover_old_exe(exe_app, monkeypatch):
+    app = exe_app
+    old = app.exe.with_name(app.exe.name + ".old")
+    old.write_bytes(b"older")
+    monkeypatch.setattr(appmod, "latest_release", lambda: None)
+    app.start_updates()
+    assert not old.exists()
+
+
+def test_no_check_when_running_from_python(app, monkeypatch):
+    monkeypatch.setattr(appmod, "FROZEN", False)
+    monkeypatch.setattr(appmod, "latest_release", lambda: pytest.fail("checked"))
+    app.start_updates()
+    app.win.update()
+    assert not _update_shown(app)
+
+
+def test_no_check_when_turned_off(exe_app, monkeypatch):
+    app = exe_app
+    app.cfg["check_updates"] = False
+    app.cfg["update_latest"] = "9.9.9"
+    monkeypatch.setattr(appmod, "latest_release", lambda: pytest.fail("checked"))
+    app.start_updates()
+    app.win.update()
+    assert not _update_shown(app)
+
+
+def test_failed_check_is_silent_and_waits_a_day(exe_app, monkeypatch):
+    app = exe_app
+    monkeypatch.setattr(appmod, "latest_release", lambda: None)
+    app.start_updates()
+    assert _pump_until(app, lambda: app.cfg["update_checked"] > 0)
+    app.win.update()
+    assert not _update_shown(app) and app.cfg["update_latest"] == ""
+
+
+def test_same_version_shows_nothing(exe_app, monkeypatch):
+    app = exe_app
+    monkeypatch.setattr(appmod, "latest_release",
+                        lambda: Release(appmod.APP_VERSION, "p", "e", "s"))
+    app.start_updates()
+    assert _pump_until(app, lambda: app.cfg["update_latest"] == appmod.APP_VERSION)
+    assert not _update_shown(app)
+
+
+def test_later_hides_banner_for_a_day(exe_app):
+    app = exe_app
+    app.cfg["update_latest"] = "9.9.9"
+    app._show_update_if_due()
+    app.win.update()
+    assert _update_shown(app)
+    app.update_later()
+    app.win.update()
+    assert not _update_shown(app)
+    assert app.cfg["update_snooze"] >= time.time() + 86000
+    app._show_update_if_due()                             # e.g. after a restart: still hidden
+    assert not _update_shown(app)
+
+
+def test_update_now_waits_for_sync(exe_app, monkeypatch):
+    app = exe_app
+    app.state["busy"] = True
+    monkeypatch.setattr(appmod, "download_update", lambda *a, **k: pytest.fail("downloaded"))
+    app.update_now()
+    app.win.update()
+    app.state["busy"] = False
+
+
+def test_update_now_opens_page_when_folder_is_read_only(exe_app, monkeypatch):
+    app, opened = exe_app, []
+    monkeypatch.setattr(appmod, "folder_writable", lambda p: False)
+    monkeypatch.setattr(appmod.webbrowser, "open", opened.append)
+    monkeypatch.setattr(appmod, "download_update", lambda *a, **k: pytest.fail("downloaded"))
+    app.update_now()
+    assert opened == [RELEASES_PAGE]
+
+
+def test_update_now_downloads_swaps_and_relaunches(exe_app, monkeypatch):
+    app, swapped, relaunched, closed = exe_app, [], [], []
+    new = app.exe.with_name(app.exe.name + ".new")
+    monkeypatch.setattr(appmod, "download_update",
+                        lambda rel, exe, progress=None: (rel, exe) == (REL, app.exe) and new)
+    monkeypatch.setattr(appmod, "swap_in", lambda exe, n: swapped.append((exe, n)))
+    monkeypatch.setattr(appmod, "relaunch", lambda exe: relaunched.append(exe))
+    app.update_release = REL
+    app.close = lambda: closed.append(1)
+    try:
+        app.update_now()
+        assert _pump_until(app, lambda: closed)
+    finally:
+        del app.close
+    assert swapped == [(app.exe, new)] and relaunched == [app.exe]
+
+
+def test_update_now_fetches_release_when_none_kept(exe_app, monkeypatch):
+    app, got = exe_app, []
+    monkeypatch.setattr(appmod, "latest_release", lambda: REL)
+    monkeypatch.setattr(appmod, "download_update",
+                        lambda rel, exe, progress=None: got.append(rel) or (_ for _ in ()).throw(
+                            UpdateError("stop here")))
+    monkeypatch.setattr(appmod.messagebox, "showinfo", lambda *a, **k: None)
+    app.update_now()
+    assert _pump_until(app, lambda: got and not app.state["busy"])
+    assert got == [REL]
+
+
+def test_failed_download_keeps_banner_and_explains(exe_app, monkeypatch):
+    app, shown = exe_app, []
+    app.cfg["update_latest"] = "9.9.9"
+    app._show_update_if_due()
+    app.update_release = REL
+
+    def fail(rel, exe, progress=None):
+        raise UpdateError("The download didn't match the published file, so nothing was changed.")
+    monkeypatch.setattr(appmod, "download_update", fail)
+    monkeypatch.setattr(appmod, "relaunch", lambda exe: pytest.fail("relaunched"))
+    monkeypatch.setattr(appmod.messagebox, "showinfo", lambda title, msg, **k: shown.append(msg))
+    app.update_now()
+    assert _pump_until(app, lambda: shown)
+    assert "didn't match" in shown[0]
+    assert _update_shown(app) and app.exe.read_bytes() == b"old"
