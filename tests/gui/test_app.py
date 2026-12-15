@@ -56,6 +56,16 @@ def _dash(now):
             "last": (now - 60, {"new": 2, "updated": 0}), "waiting": 48}
 
 
+def test_recent_uploads_share_room_between_course_and_file(app):
+    """In a narrow card the course name gives way too, so file names stay readable."""
+    th = app.theme
+    widths = app.pages["home"].recent._widths(th.px(480))
+    assert widths[2] >= th.px(140)                           # file
+    assert widths[1] >= th.px(100)                           # course: code and a bit of name
+    wide = app.pages["home"].recent._widths(th.px(900))
+    assert wide[1] > th.px(150) and wide[2] > th.px(220)     # extra room goes to both
+
+
 def test_home_apply_renders_counts_and_rows(app):
     import time
     now = int(time.time())

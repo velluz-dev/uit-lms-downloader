@@ -115,7 +115,7 @@ class HomePage(tk.Frame):
              font_role="small_sb").pack(side="bottom", anchor="w", pady=(th.px(10), 0))
         self.recent = DataTable(
             rcard.body, th,
-            [Column("type", "Type", 116, kind="dot"), Column("course", "Course", 190, kind="muted"),
+            [Column("type", "Type", 116, kind="dot"), Column("course", "Course", 150, stretch=True, kind="muted"),
              Column("file", "File", 220, stretch=True, kind="file"),
              Column("up", "Uploaded", 104, align="e", kind="num")],
             on_double=self.open_recent, on_right_click=self.type_menu,
