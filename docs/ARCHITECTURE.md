@@ -4,6 +4,8 @@ UIT LMS Downloader is a single-user desktop app. It talks to the UIT Moodle site
 through Moodle's mobile web-service API, saves course files into a local folder,
 and keeps track of what it has downloaded in a SQLite database next to those files.
 It runs on the user's own computer only: it has no server and sends no telemetry.
+The exe also asks GitHub once a day for the latest release and, when the student agrees,
+replaces itself with the verified new exe (`updater.py`).
 
 ## Layers
 
@@ -19,6 +21,7 @@ flowchart TD
     gui_app --> sync
     gui_app --> pending
     gui_app --> scheduler
+    gui_app --> updater
     gui_app --> reorganize
     reorganize --> classify
     reorganize --> db
@@ -28,6 +31,7 @@ flowchart TD
     sync --> layout
     layout --> naming
     sync --> moodle
+    updater --> moodle
     sync --> index_page
     sync --> notifications
     pending --> index_page

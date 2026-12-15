@@ -129,9 +129,12 @@ class SettingsPage(tk.Frame):
         self.about_card = self.cards[-1]
         tk.Label(about, text=f"{APP_NAME} {APP_VERSION}  ·  Publisher: {PUBLISHER}, {PUBLISHER_ROLE}  ·  MIT License",
                  font=th.font("body"), bg=c["card"], fg=c["text"]).pack(anchor="w")
-        tk.Label(about, text="Runs only on this PC. Talks only to lms.uit.edu.mm and "
-                 "lms-archive.uit.edu.mm.", font=th.font("small"), bg=c["card"],
-                 fg=c["muted"]).pack(anchor="w", pady=(th.px(3), 0))
+        tk.Label(about, text="Runs only on this PC. Talks only to lms.uit.edu.mm, "
+                 "lms-archive.uit.edu.mm, and GitHub to check for updates.", font=th.font("small"),
+                 bg=c["card"], fg=c["muted"]).pack(anchor="w", pady=(th.px(3), 0))
+        self.updates_var = tk.BooleanVar(value=cfg.get("check_updates", True))
+        Checkbox(about, th, "Check for updates", self.updates_var,
+                 command=self._updates_changed).pack(anchor="w", pady=(th.px(10), 0))
         self.refresh_accounts()
 
     # ---------------------------------------------------------------- app hooks
@@ -153,6 +156,7 @@ class SettingsPage(tk.Frame):
     def commit(self):
         cfg = self.app.cfg
         cfg["notify"] = bool(self.notify_var.get())
+        cfg["check_updates"] = bool(self.updates_var.get())
         for key, var in (("ask_zip_mb", self.zip_var), ("max_file_mb", self.big_var)):
             try:
                 cfg[key] = max(0.0, float(var.get()))
@@ -174,6 +178,10 @@ class SettingsPage(tk.Frame):
     def _save(self):
         self.commit()
         self.app.save_cfg()
+
+    def _updates_changed(self):
+        self._save()
+        self.app._show_update_if_due()
 
     def browse(self):
         d = filedialog.askdirectory(initialdir=self.root_var.get() or str(Path.home()),

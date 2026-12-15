@@ -27,6 +27,11 @@ UIT-LMS/
 [release](https://github.com/velluz-dev/uit-lms-downloader/releases/latest) and double-click it.
 Nothing else is needed.
 
+**Updates:** once a day the exe asks GitHub whether a newer version is out. If there is one, the
+Home tab offers **Update now**: the app downloads the new exe, checks it against the release's
+`SHA256SUMS.txt`, replaces itself and restarts. Nothing about you is sent, and you can turn the
+check off in **Settings → About**.
+
 To build it yourself instead:
 
 1. Install Python 3.10 or newer from python.org. During setup, tick **"Add python.exe to PATH"**.

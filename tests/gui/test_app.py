@@ -812,3 +812,33 @@ def test_failed_download_keeps_banner_and_explains(exe_app, monkeypatch):
     assert _pump_until(app, lambda: shown)
     assert "didn't match" in shown[0]
     assert _update_shown(app) and app.exe.read_bytes() == b"old"
+
+
+def _label_texts(widget):
+    texts, todo = [], [widget]
+    while todo:
+        w = todo.pop()
+        todo.extend(w.winfo_children())
+        if isinstance(w, tk.Label):
+            texts.append(w.cget("text"))
+    return texts
+
+
+def test_settings_can_turn_off_update_checks(exe_app):
+    app = exe_app
+    app.cfg["update_latest"] = "9.9.9"
+    app._show_update_if_due()
+    page = app.pages["settings"]
+    assert page.updates_var.get() is True
+    page.updates_var.set(False)
+    page._updates_changed()
+    assert app.cfg["check_updates"] is False
+    assert not _update_shown(app)                         # turning it off hides the banner
+    page.updates_var.set(True)
+    page.commit()
+    assert app.cfg["check_updates"] is True
+
+
+def test_about_says_github_is_contacted(app):
+    assert ("Runs only on this PC. Talks only to lms.uit.edu.mm, lms-archive.uit.edu.mm, "
+            "and GitHub to check for updates." in _label_texts(app.pages["settings"]))
