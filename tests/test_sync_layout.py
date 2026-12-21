@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 
 import pytest
 
@@ -87,6 +88,26 @@ def test_manual_type_survives_update(tmp_path):
     s._process(FakeMoodle(b"v2"), db, item(NEW_COURSE, tm=1765600000, size=3), tmpdir)
     assert (s.root / new).read_bytes() == b"v2"
     assert db.execute("SELECT rel_path FROM files").fetchone()[0] == new
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file locks")
+def test_file_open_in_another_program_does_not_stop_the_sync(tmp_path):
+    """PowerPoint keeps '~$name.pptx' locked while a lecture is open."""
+    import _winapi
+    s, db, _ = make(tmp_path, 3)
+    locked, other = s.root / "~$DSLec1.pptx", s.root / "zz mine.pdf"
+    locked.write_bytes(b"owner")
+    other.write_bytes(b"mine")
+    handle = _winapi.CreateFile(str(locked), _winapi.GENERIC_READ, 0, 0,
+                                _winapi.OPEN_EXISTING, 0, 0)      # 0 = share with nobody
+    try:
+        with pytest.raises(PermissionError):
+            locked.read_bytes()
+        s._build_hash_index(db)
+    finally:
+        _winapi.CloseHandle(handle)
+    assert s.hash_index == {hashlib.sha256(b"mine").hexdigest(): "zz mine.pdf"}
+    assert [r[0] for r in db.execute("SELECT rel_path FROM local_hashes")] == ["zz mine.pdf"]
 
 
 def test_collect_records_courses(tmp_path):

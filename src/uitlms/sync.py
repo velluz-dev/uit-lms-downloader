@@ -88,7 +88,10 @@ class Syncer:
                 if row and row["size"] == st.st_size and abs(row["mtime"] - st.st_mtime) < 1:
                     h = row["sha256"]
                 else:
-                    h = sha256_file(p)
+                    try:
+                        h = sha256_file(p)
+                    except OSError:       # open in another program (PowerPoint's '~$' files)
+                        continue
                     db.execute("INSERT OR REPLACE INTO local_hashes VALUES(?,?,?,?)",
                                (rel, h, st.st_size, st.st_mtime))
                     scanned += 1
