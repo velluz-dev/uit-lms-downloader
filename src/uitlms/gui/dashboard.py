@@ -1,6 +1,5 @@
 """Data and formatting helpers for the desktop window."""
 
-import json
 import os
 import time
 from datetime import datetime
@@ -9,6 +8,7 @@ from pathlib import Path
 from ..constants import STATE_DIR
 from ..db import open_db
 from ..layout import dir_semester
+from ..runs import last_good, last_run
 
 
 def _system_theme() -> str:
@@ -29,8 +29,11 @@ def _upload_time(r):
 
 
 def dashboard_data(root: Path, semester=None) -> dict:
-    """semester: None = all, an int, or "other"."""
-    out = {"week": {}, "recent": [], "deadlines": [], "last": None, "waiting": 0, "semesters": set()}
+    """semester: None = all, an int, or "other".
+    last: the last good check (finished, counts); missed: sites it couldn't read;
+    problem: why the newest check failed, or None; stamp: changes with every check."""
+    out = {"week": {}, "recent": [], "deadlines": [], "last": None, "waiting": 0, "semesters": set(),
+           "missed": [], "problem": None, "stamp": None}
     if not (root / STATE_DIR / "state.db").exists():
         return out
     db = open_db(root)
@@ -66,9 +69,13 @@ def dashboard_data(root: Path, semester=None) -> dict:
             if ok(r["course"]):
                 dl.append(dict(r, kind="Test"))
         out["deadlines"] = sorted(dl, key=lambda x: x["t"])[:30]
-        last = db.execute("SELECT finished, summary FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        good, last = last_good(db), last_run(db)
+        if good:
+            out["last"], out["missed"] = (good.finished, good.counts), good.problems
         if last:
-            out["last"] = (last["finished"], json.loads(last["summary"]).get("counts", {}))
+            out["stamp"] = (last.id, last.finished)
+            if not last.ok:
+                out["problem"] = dict(zip(("site", "kind", "text"), last.problems[0]))
         out["waiting"] = db.execute(
             "SELECT COUNT(*) FROM asks a JOIN files f ON f.site=a.site AND f.key=a.key "
             "WHERE f.status='pending' AND a.decision IS NULL").fetchone()[0]

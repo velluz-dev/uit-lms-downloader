@@ -1,13 +1,13 @@
 """Builds index.html in the download folder."""
 
 import html
-import json
 import time
 from pathlib import Path
 from urllib.parse import quote
 
 from .constants import APP_VERSION, PUBLISHER, PUBLISHER_ROLE
 from .naming import fmt_size, fmt_time
+from .runs import last_good
 
 
 def write_index(root: Path, db) -> Path:
@@ -18,7 +18,7 @@ def write_index(root: Path, db) -> Path:
     tests = db.execute("SELECT * FROM tests ORDER BY closes=0, closes, course").fetchall()
     links = db.execute("SELECT * FROM links ORDER BY category!='Reference Books', course, week").fetchall()
     asks = {(r["site"], r["key"]): r for r in db.execute("SELECT * FROM asks")}
-    last = db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    last = last_good(db)
 
     def link(rel, text):
         return f'<a href="{e(quote(rel))}">{e(text)}</a>' if rel else e(text)
@@ -108,13 +108,12 @@ def write_index(root: Path, db) -> Path:
 
     latest = ""
     if last:
-        s = json.loads(last["summary"])
-        c = s["counts"]
+        c = last.counts
         items = "".join(
             f"<li><b>{e(k)}</b> {link(rel, rel) if k != 'duplicate' else e(rel)}"
             f"{' — ' + e(n) if n else ''}</li>"
-            for k, rel, n in s["changes"] if k in ("new", "updated", "duplicate"))
-        latest = (f"<p>Last sync {fmt_time(last['finished'])}: {c.get('new', 0)} new, "
+            for k, rel, n in last.changes if k in ("new", "updated", "duplicate"))
+        latest = (f"<p>Last sync {fmt_time(last.finished)}: {c.get('new', 0)} new, "
                   f"{c.get('updated', 0)} updated, {c.get('duplicate', 0)} duplicates skipped, "
                   f"{c.get('waiting', 0)} waiting for your OK, {c.get('failed', 0)} failed.</p>" + (f"<ul class='chg'>{items}</ul>" if items else ""))
 
