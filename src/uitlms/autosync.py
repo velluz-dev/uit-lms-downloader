@@ -5,6 +5,8 @@ again right after. So the daily check doesn't give up: it looks often at first a
 10 minutes until the LMS answers, and then syncs once. While it waits it only asks whether
 the site answers."""
 
+import os
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -96,6 +98,17 @@ def _wait(seconds: int) -> bool:
     return False
 
 
+def _own_exe():
+    """Changes when the exe this check runs from is updated, moved or deleted."""
+    if not getattr(sys, "frozen", False):
+        return None
+    try:
+        st = os.stat(sys.executable)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def _ask_to_log_in(cfg, site, log):
     if not cfg.get("notify", True):
         return
@@ -111,6 +124,7 @@ def run_daily(log) -> int:
     """Wait for the LMS, then sync once. Returns the exit code. With the daily sync turned on,
     it does nothing (and logs nothing) when the check that's due has been done already."""
     scheduled = bool(load_config().get("auto_sync"))
+    exe = _own_exe()
     tries = waited = 0
     told = False
     while True:
@@ -150,3 +164,7 @@ def run_daily(log) -> int:
             tries = 0
         else:
             tries, waited = tries + 1, waited + seconds
+        if _own_exe() != exe:       # the exe loads some of its code late, from its own file
+            log("The app was updated or moved, so this check ends here. "
+                "The next one starts by itself.")
+            return 0

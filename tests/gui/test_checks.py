@@ -170,6 +170,7 @@ def test_opening_checks_when_due(student, lms):
     assert pump_until(student, lambda: pdfs(student) == 4 and idle(student))
     assert pump_until(student, lambda: student.last_dash["last"][1]["new"] == 4)
     assert len(student.state["courses"]) == 2
+    assert "Checking for new files…" in student.log_lines    # says why it's busy
     lms.seen.clear()
     student.in_thread(student.open_check)                    # opened again a moment later
     assert pump_until(student, lambda: "core_enrol_get_users_courses" in lms.seen and idle(student))
@@ -198,6 +199,15 @@ def test_opening_offline_retries_until_it_answers(student, lms):
     assert pump_until(student, lambda: pdfs(student) == 4 and bar(student) is None)
     assert student.state["courses"]
     assert pump_until(student, lambda: idle(student) and student._retry_job is None)
+
+
+def test_maintenance_isnt_asked_every_15_seconds(student, lms, monkeypatch):
+    asked = []
+    monkeypatch.setattr(appmod, "wait_time", lambda tries: asked.append(tries) or 0.05)
+    lms.mode = "maintenance"                                 # it answers, but nothing works
+    student.start()
+    assert pump_until(student, lambda: len(asked) >= 4)
+    assert asked[:4] == [0, 1, 2, 3]                         # so the waits have to grow all the same
 
 
 def test_refreshing_doesnt_put_off_the_next_try(student):

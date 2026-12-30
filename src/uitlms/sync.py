@@ -68,6 +68,7 @@ class Syncer:
         self.new_pending = []   # files that newly need the user's OK
         self.ok = True          # the main site was read to the end
         self.problems = []      # [site, kind, text] of sites that weren't (see runs.py)
+        self.by_itself = False  # started by the app, which will try again (see run)
 
     # ---- sites that can't be read ----------------------------------------
     def _problem(self, site, kind, text):
@@ -562,8 +563,11 @@ class Syncer:
     # ---- main entry ------------------------------------------------------
     def run(self, sites=None, on_wait=None) -> dict:
         """One check for new files; afterwards self.ok and self.problems say how it went.
-        If something else is working in the folder: raises SyncBusy, or with on_wait calls it
-        and waits for its turn."""
+        on_wait is for a sync the student started: if something else is working in the folder,
+        it's called and the sync waits for its turn. Without it the app started the check by
+        itself and will try again: it raises SyncBusy instead, and reads nothing else while
+        the main site is away."""
+        self.by_itself = on_wait is None
         self.root.mkdir(parents=True, exist_ok=True)
         db = open_db(self.root)
         try:
@@ -629,8 +633,10 @@ class Syncer:
                 m, info = conn
                 courses = m.call("core_enrol_get_users_courses", userid=info["userid"])
             except Exception as e:
-                self._problem(site, "offline" if isinstance(e, SiteUnreachable) else "error",
-                              _words(e))
+                away = isinstance(e, SiteUnreachable)
+                self._problem(site, "offline" if away else "error", _words(e))
+                if away and site == sites[0] and self.by_itself:
+                    break
                 continue
             if self.layout >= 3:
                 self._save_account(db, site, m, info)

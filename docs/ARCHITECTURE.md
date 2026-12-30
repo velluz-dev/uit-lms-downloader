@@ -115,7 +115,8 @@ the Tk main loop through a `queue.Queue`.
 timeout, a certificate that doesn't fit, a server error, maintenance, or an answer that isn't
 JSON (such as a Wi-Fi login page). After any other failure the sync asks the site one more
 question. If it still answers, only that course or file is skipped; if not, the sync stops there
-and keeps what it has.
+and keeps what it has. While the main site is away, a check the app started by itself doesn't read
+the other site either, because it will be tried again.
 
 A check is **good** when the main site was read to the end: UIT LMS, or LMS Archive for a student
 who only uses that one. `runs.py` stores that as `ok`, with a list of `[site, kind, text]`
@@ -133,7 +134,9 @@ A laptop that has just woken up is often offline for a minute. So `autosync.run_
    record the failure once and wait: every 15 seconds for 3 minutes, then 1, 2 and 5 minutes, then
    every 10. After the laptop has slept, the short waits start again.
 3. When it answers, sync once. If the connection is lost halfway, go back to waiting.
-4. Stop after 22 hours of waiting, or when the student turns the daily sync off.
+4. Stop after 22 hours of waiting, when the student turns the daily sync off, or when the exe was
+   updated or moved meanwhile: it loads some of its code late, from its own file. For the same
+   reason **Update now** waits until a running sync has finished.
 
 `scheduler.py` makes the task from XML, because `schtasks /SC DAILY` can't set what a laptop needs.
 The task may start and stay running on battery, starts late when the time was missed, and starts

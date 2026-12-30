@@ -227,6 +227,8 @@ class App:
         comes back here."""
         site = self._main_site()
         due = bool(site) and check_due(self.root_dir(), self.cfg, just_logged_in)
+        if due:
+            self.log("Checking for new files…")
         if due and not reachable(site):
             self.log(note_offline(self.root_dir(), site))
             self.q.put(("call", self.refresh_dashboard))
@@ -244,11 +246,14 @@ class App:
         """While the LMS is away: look again now and then, waiting like the daily check."""
         if self.last_dash is None or not self.keeps_trying(self.last_dash):
             self._tries = 0
-            if self._retry_job is not None:
-                self.win.after_cancel(self._retry_job)
-                self._retry_job = None
+            self._cancel_retry()
         elif self._retry_job is None and not self._probing:
             self._retry_job = self.win.after(int(wait_time(self._tries) * 1000), self._retry)
+
+    def _cancel_retry(self):
+        if self._retry_job is not None:
+            self.win.after_cancel(self._retry_job)
+            self._retry_job = None
 
     def _retry(self):
         self._retry_job = None
@@ -264,12 +269,11 @@ class App:
 
     def _tried(self, answers):
         self._probing = False
+        self._tries += 1                    # until a check is good: in maintenance it answers too
         if answers is True and not self.state["busy"]:
-            self._tries = 0
             self.stop.clear()
             self.in_thread(self.open_check)
         else:
-            self._tries += 1
             self._plan_retry()
 
     def _watch(self):
@@ -277,10 +281,8 @@ class App:
         now = time.time()
         if now - self._watched > 3 * WATCH:             # it slept: the LMS may be back soon
             self._tries = 0
-            if self._retry_job is not None:
-                self.win.after_cancel(self._retry_job)
-                self._retry_job = None
-                self._plan_retry()
+            self._cancel_retry()
+            self._plan_retry()
         self._watched = now
         if self.last_dash is not None and not self.state["busy"]:
             root = self.root_dir()
@@ -369,6 +371,15 @@ class App:
                 new = download_update(rel, exe, progress=lambda d, t: self.q.put(("prog", (d, t))))
             except UpdateError as e:
                 self.q.put(("call", lambda e=e: self._update_failed(e)))
+                return
+            root = self.root_dir()
+            try:                            # a running check still loads code from the old exe
+                if (root / STATE_DIR).exists():
+                    with sync_lock(root, self._say_waiting, self.stop):
+                        pass
+            except SyncBusy:
+                new.unlink(missing_ok=True)
+                self.log("Stopped. The app wasn't updated.")
                 return
             self.q.put(("call", lambda: self._finish_update(exe, new)))
         self.in_thread(work)

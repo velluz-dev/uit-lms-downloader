@@ -62,7 +62,7 @@ def test_unreachable_is_not_zero_new(world):
     world.sync()
     before = (world.root / "index.html").read_bytes()
     world.lms.mode = world.archive.mode = "drop"
-    sy = world.sync()
+    sy = world.sync(on_wait=lambda: None)              # Sync now: it asks both sites
     assert not sy.ok and [p[:2] for p in sy.problems] == [["lms", "offline"], ["archive", "offline"]]
     assert world.logs[-1] == ("Couldn't check for new files. UIT LMS: Can't reach 127.0.0.1. "
                               "Check your internet connection or try later.")
@@ -88,6 +88,19 @@ def test_archive_down_is_only_noted(world):
     assert sy.ok and [p[:2] for p in sy.problems] == [["archive", "offline"]]
     run = world.ask(last_good)
     assert run.counts["new"] == 4 and run.problems[0][0] == "archive"
+
+
+def test_retries_leave_the_archive_alone(world):
+    """While UIT LMS is away the app tries again and again: not a reason to read all of
+    LMS Archive every time. When the student clicks Sync now, they get what there is."""
+    world.lms.mode = "maintenance"
+    sy = world.sync()
+    assert not sy.ok and [p[:2] for p in sy.problems] == [["lms", "offline"]]
+    assert world.archive.seen == [] and world.files() == set()
+    sy = world.sync(on_wait=lambda: None)
+    assert not sy.ok and len(world.files()) == 4
+    world.lms.mode = "up"
+    assert world.sync().ok and len(world.files()) == 8
 
 
 def test_connection_lost_halfway(world):

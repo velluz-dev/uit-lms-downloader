@@ -7,6 +7,7 @@ import pytest
 from helpers import one_file as _one_file, pump_until as _pump_until, terms_world as _terms_world
 from uitlms.config import DEFAULT_CONFIG
 import uitlms.gui.app as appmod
+from uitlms.lock import sync_lock
 from uitlms.updater import RELEASES_PAGE, Release, UpdateError
 
 
@@ -717,6 +718,41 @@ def test_update_now_downloads_swaps_and_relaunches(exe_app, monkeypatch):
     finally:
         del app.close
     assert swapped == [(app.exe, new)] and relaunched == [app.exe]
+
+
+def test_update_waits_for_a_running_check(exe_app, monkeypatch):
+    """The exe loads code from its own file while it works, so it can't be replaced then."""
+    app, swapped = exe_app, []
+    new = app.exe.with_name(app.exe.name + ".new")
+    monkeypatch.setattr(appmod, "download_update", lambda *a, **k: new.write_bytes(b"new") and new)
+    monkeypatch.setattr(appmod, "swap_in", lambda exe, n: swapped.append(n))
+    monkeypatch.setattr(appmod, "relaunch", lambda exe: None)
+    app.update_release = REL
+    monkeypatch.setattr(app, "close", lambda: None)
+
+    def waiting():
+        return any("Waiting for the background check" in line for line in app.log_lines)
+    with sync_lock(app.root_dir()):
+        app.update_now()
+        assert _pump_until(app, waiting) and swapped == []
+        app.stop_sync()
+        assert _pump_until(app, lambda: not app.state["busy"])
+        assert swapped == [] and not new.exists()              # Stop calls the update off
+        app.log_lines.clear()
+        app.update_now()
+        assert _pump_until(app, waiting) and swapped == []
+    assert _pump_until(app, lambda: swapped == [new])
+
+
+def test_update_makes_no_download_folder(exe_app, monkeypatch):
+    app, swapped = exe_app, []
+    monkeypatch.setattr(appmod, "download_update", lambda *a, **k: app.exe)
+    monkeypatch.setattr(appmod, "swap_in", lambda exe, n: swapped.append(n))
+    monkeypatch.setattr(appmod, "relaunch", lambda exe: None)
+    monkeypatch.setattr(app, "close", lambda: None)
+    app.update_release = REL
+    app.update_now()
+    assert _pump_until(app, lambda: swapped) and not app.root_dir().exists()
 
 
 def test_update_now_fetches_release_when_none_kept(exe_app, monkeypatch):

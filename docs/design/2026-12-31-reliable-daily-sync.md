@@ -66,6 +66,8 @@ more than one background check a day, allowing only one window.
   | `login` | the login expired and no password is remembered | after logging in |
   | `error` | anything else | at the next check |
 
+- While the main site is away, a check the app started doesn't read the other one either, or
+  every new try would read all of LMS Archive again. **Sync now** still gets what there is.
 - If no site could be read, the sync logs why instead of "Done: 0 new", and leaves
   `index.html` alone. Failures in a row share one row in `runs`.
 - If the connection is lost halfway, files already saved are kept and announced, the sync
@@ -82,8 +84,10 @@ more than one background check a day, allowing only one window.
    15 seconds for the first 3 minutes, then 1, 2, 5 and from then on every 10 minutes. After
    the laptop slept, the short waits start over.
 3. When it answers, sync. If the connection is lost, go back to waiting.
-4. Stop after 22 hours of waiting (time asleep doesn't count), or when the student turns the
-   daily sync off.
+4. Stop after 22 hours of waiting (time asleep doesn't count), when the student turns the
+   daily sync off, or when the exe was updated or moved meanwhile. An exe loads some of its code
+   late, from its own file, so an old one must not go on. For the same reason an update waits
+   until a running sync has finished.
 
 Settings are read again before every try. An expired login shows one notification a day.
 Started by hand while the daily sync is off, `--auto` checks every time, as before.
@@ -108,7 +112,8 @@ in 95 of 96 cases.
   **Check for new files when I open the app** (`sync_on_open`, on by default).
 - **When the last check failed**, Home shows a yellow bar until one is complete:
   - `offline`: "Couldn't reach UIT LMS. Last good check: Today 14:00. The app keeps trying by
-    itself." While the window is open it does, with the same waits as the daily check. With
+    itself." While the window is open it does, with the same waits as the daily check, which
+    grow until a check is good (in maintenance the site answers, but can't be used). With
     **Try again** for a student who doesn't want to wait, or who turned the check off.
   - `login`: "UIT LMS needs you to log in again. New files aren't downloading until you do."
     with **Log in**.

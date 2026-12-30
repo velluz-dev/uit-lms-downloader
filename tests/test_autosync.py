@@ -151,6 +151,24 @@ def test_waits_until_it_answers(laptop):
     assert w.toasts == []                                     # no nagging about the internet
 
 
+@pytest.mark.parametrize("change", [lambda exe: exe.write_bytes(b"version 2"), lambda exe: exe.unlink()])
+def test_ends_when_its_exe_was_updated_or_moved(laptop, monkeypatch, tmp_path, change):
+    """It would load the rest of its code from the wrong file. The new version takes over."""
+    w, start, exe = laptop, laptop.now, tmp_path / "app.exe"
+    exe.write_bytes(b"1")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+
+    def up():
+        if exe.exists() and exe.read_bytes() == b"1" and w.now >= start + 40:
+            change(exe)
+        return w.now >= start + 50
+    w.up = up
+    assert w.daily() == 0
+    assert w.syncs == [] and w.now < start + 120
+    assert "updated or moved" in w.logs[-1]
+
+
 @pytest.mark.parametrize("started, online", [                 # seconds after waking up
     (12, [(17, 36), (47, 163)]),                              # 25 Dec 2026
     (9, [(17, 36), (62, 127)]),                               # 26 Dec
