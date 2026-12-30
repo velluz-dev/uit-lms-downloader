@@ -9,7 +9,7 @@ import json
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 T0 = 1_796_000_000                      # upload times: late November 2026
 DAY = 86400
@@ -24,7 +24,7 @@ class FakeLms:
         self.expired = False        # the token no longer works
         self.broken = set()         # course ids whose contents answer HTTP 500
         self.bad_files = set()      # file names that answer HTTP 500
-        self.drop_after = None      # hang up after this many more requests
+        self.drop_at = None         # from this function or file name on, it hangs up
         self.seen = []              # every request: web-service function, or path
         self._http = ThreadingHTTPServer(("127.0.0.1", port), _handler(self))
         self._http.daemon_threads = True
@@ -39,10 +39,8 @@ class FakeLms:
     def answer(self, path, form):
         fn = form.get("wsfunction")
         self.seen.append(fn or path)
-        if self.drop_after is not None:
-            if self.drop_after <= 0:
-                self.mode = "drop"
-            self.drop_after -= 1
+        if self.drop_at in (fn, path.rsplit("/", 1)[-1]) and self.drop_at:
+            self.mode, self.drop_at = "drop", None
         if self.mode == "drop":
             return None
         if self.mode == "busy":
@@ -91,7 +89,7 @@ class FakeLms:
             name = f"{cid}-Lecture {i}.pdf"
             mods.append({"id": cid * 100 + i, "modname": "resource", "name": f"Lecture {i}",
                          "contents": [{"type": "file", "filename": name, "filepath": "/",
-                                       "fileurl": f"{self.url}/pluginfile.php/{cid}/{name}",
+                                       "fileurl": f"{self.url}/pluginfile.php/{cid}/{quote(name)}",
                                        "filesize": 40, "timecreated": T0 + i * DAY,
                                        "timemodified": T0 + i * DAY}]})
         return [{"section": 1, "name": "Lectures", "modules": mods}]
@@ -104,7 +102,7 @@ def _handler(lms):
             n = int(self.headers.get("Content-Length") or 0)
             form = {k: v[0] for k, v in parse_qs(url.query).items()}
             form.update({k: v[0] for k, v in parse_qs(self.rfile.read(n).decode()).items()})
-            got = lms.answer(url.path, form)
+            got = lms.answer(unquote(url.path), form)
             if got is None:
                 self.close_connection = True
                 return

@@ -15,7 +15,8 @@ from .db import (account_start, course_title, load_terms, open_db, save_account,
                  stable_course_dir)
 from .index_page import write_index
 from .layout import course_dir3, target_rel
-from .moodle import Moodle, MoodleError, clean_url, connect, has_login
+from .lock import sync_lock
+from .moodle import Moodle, MoodleError, SiteUnreachable, clean_url, connect, has_login
 from .naming import (
     categorize,
     course_folder,
@@ -33,6 +34,7 @@ from .naming import (
 from .notifications import notify_summary
 from .reorganize import apply_moves, plan_renames
 from .reader import read_doc
+from .runs import record_run
 from . import semesters
 from .semesters import (active_time, assign_semesters, course_key, course_name,
                         current_semester, tag_semester)
@@ -60,6 +62,34 @@ class Syncer:
         self.news = []          # (category, course, filename, "new"/"updated")
         self.events = []        # (kind, course, name, when) new assignments/tests/links
         self.new_pending = []   # files that newly need the user's OK
+        self.ok = True          # the main site was read to the end
+        self.problems = []      # [site, kind, text] of sites that weren't (see runs.py)
+
+    # ---- sites that can't be read ----------------------------------------
+    def _problem(self, site, kind, text):
+        self.problems.append([site, kind, text])
+        if kind != "login":                 # connect() has already said that one
+            self.log(f"{SITES[site]['label']}: {text}")
+
+    @staticmethod
+    def _still_there(m: Moodle) -> bool:
+        """After a failure: does the site still do what it did when we connected?"""
+        try:
+            m.call("core_webservice_get_site_info")
+            return True
+        except Exception:
+            return False
+
+    def _call(self, m: Moodle, site: str, fn: str, **params):
+        """A Moodle call that can fail on its own. One broken course or list is a MoodleError;
+        SiteUnreachable gets out only when the whole site is gone."""
+        try:
+            return m.call(fn, **params)
+        except SiteUnreachable as e:
+            if self._still_there(m):
+                raise MoodleError("failed", str(e)) from None
+            e.site = site
+            raise
 
     # ---- duplicate index -------------------------------------------------
     def _build_hash_index(self, db):
@@ -117,7 +147,8 @@ class Syncer:
         k = (site, c["id"])
         if k not in self._sections:
             try:
-                self._sections[k] = m.call("core_course_get_contents", courseid=c["id"])
+                self._sections[k] = self._call(m, site, "core_course_get_contents",
+                                               courseid=c["id"])
             except MoodleError as e:
                 self.log(f"  ! {c.get('shortname')}: can't read course ({e})")
                 self._sections[k] = None
@@ -246,7 +277,7 @@ class Syncer:
         ids = list(course_dir_by_id)
         if ids and not self.stop_flag.is_set():
             try:
-                res = m.call("mod_assign_get_assignments", courseids=ids)
+                res = self._call(m, site, "mod_assign_get_assignments", courseids=ids)
                 for c in res.get("courses", []):
                     cdir = course_dir_by_id.get(c.get("id"), "Course")
                     for a in c.get("assignments", []):
@@ -279,7 +310,7 @@ class Syncer:
                 self.log(f"  ! Couldn't read assignments ({e})")
             # Tests / quizzes: open and close times
             try:
-                res = m.call("mod_quiz_get_quizzes_by_courses", courseids=ids)
+                res = self._call(m, site, "mod_quiz_get_quizzes_by_courses", courseids=ids)
                 for qz in res.get("quizzes", []):
                     cmid = qz.get("coursemodule")
                     cdir = course_dir_by_id.get(qz.get("course"), "Course")
@@ -383,6 +414,8 @@ class Syncer:
             digest = m.download(it["url"], tmp)
         except Exception as e:
             tmp.unlink(missing_ok=True)
+            if isinstance(e, SiteUnreachable) and not self._still_there(m):
+                raise                               # not this file's fault
             self.counts["failed"] += 1
             self.log(f"  ! failed: {it['filename']} ({e})")
             return
@@ -523,107 +556,151 @@ class Syncer:
         db.commit()
 
     # ---- main entry ------------------------------------------------------
-    def run(self, sites=None) -> dict:
-        started = int(time.time())
+    def run(self, sites=None, on_wait=None) -> dict:
+        """One check for new files; afterwards self.ok and self.problems say how it went.
+        If something else is working in the folder: raises SyncBusy, or with on_wait calls it
+        and waits for its turn."""
         self.root.mkdir(parents=True, exist_ok=True)
         db = open_db(self.root)
+        try:
+            with sync_lock(self.root, on_wait, self.stop_flag):
+                return self._run(db, sites or [s for s in SITES if has_login(s)])
+        finally:
+            db.close()
+
+    def _run(self, db, sites) -> dict:
+        if not sites:
+            self.log("Not logged in to any site yet.")
+            return {"error": "not logged in"}
+        started = int(time.time())
+        main = sites[0]                             # the site a check is about (see runs.py)
         tmpdir = self.root / STATE_DIR / "tmp"
         tmpdir.mkdir(parents=True, exist_ok=True)
         try:
-            self._build_hash_index(db)
-            all_items = []
-            sites = sites or [s for s in SITES if has_login(s)]
-            if not sites:
-                self.log("Not logged in to any site yet.")
-                return {"error": "not logged in"}
-            conns = []                  # (site, Moodle, every course you're enrolled in)
-            for site in sites:
-                self.log(f"{SITES[site]['label']}: reading your courses…")
-                try:
-                    conn = connect(site, self.log)
-                    if not conn:
-                        continue
-                    m, info = conn
-                    courses = m.call("core_enrol_get_users_courses", userid=info["userid"])
-                except Exception as e:
-                    self.log(f"{SITES[site]['label']}: error: {e}")
-                    continue
-                if self.layout >= 3:
-                    self._save_account(db, site, m, info)
-                conns.append((site, m, courses))
-            terms = {}
-            if self.layout >= 3:        # semesters (and so course folders) before any item
-                terms = self._plan_terms(db, conns)
-                if terms is None:
-                    self.log("Stopped.")
-                    conns = []
-                else:
-                    self._rename_courses(db)
-            for site, m, courses in conns:
-                if self.layout >= 3:
-                    sem_of = lambda c, site=site: terms[(site, c["id"])][1]   # noqa: E731
-                else:
-                    sem_of = course_semester
-                seen = json.dumps(self.cfg.get("semesters_seen"), sort_keys=True)
-                new = note_new_semesters(self.cfg, site, {sem_of(c) for c in courses})
-                for sem in new:
-                    self.log(f"New semester {sem} found, added to sync.")
-                if json.dumps(self.cfg["semesters_seen"], sort_keys=True) != seen:
-                    try:
-                        save_config(self.cfg)
-                    except OSError as e:
-                        self.log(f"Could not save settings: {e}")
-                excluded = set(map(str, self.cfg["excluded_courses"].get(site, [])))
-                n_all = len(courses)
-                courses = [c for c in courses if str(c["id"]) not in excluded
-                           and semester_allowed(self.cfg, sem_of(c))]
-                if self.cfg.get("semesters"):
-                    sems = ", ".join(str(x).title() for x in self.cfg["semesters"])
-                    self.log(f"  Semester filter ({sems}): syncing {len(courses)} of {n_all} course(s).")
-                extra = {}
-                if self.layout >= 3:
-                    extra["dirs"] = {c["id"]: course_dir3(
-                        site, course_title(db, terms[(site, c["id"])][0], c.get("shortname"),
-                                           c.get("fullname")), terms[(site, c["id"])][1])
-                        for c in courses}
-                all_items += [(m, it) for it in self._collect(m, site, courses, db, **extra)]
+            read = self._sync(db, sites, tmpdir)
+        except Exception as ex:
+            self.ok = False
+            db.rollback()                           # nothing half-read is kept
+            try:
+                record_run(db, started, self.counts, self.changes[:500],
+                           [[main, "error", str(ex)]] + self.problems, ok=False)
+            except Exception:                       # e.g. a full disk: the error itself matters
+                pass
+            raise
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        if any(site == main for site, _, _ in self.problems):
+            self.ok = False
+        self.problems.sort(key=lambda p: p[0] != main)       # the reason first
+        record_run(db, started, self.counts, self.changes[:500], self.problems, self.ok)
+        if not self.ok and not read:
+            site, _, text = self.problems[0]
+            self.log(f"Couldn't check for new files. {SITES[site]['label']}: {text}")
+        else:
+            write_index(self.root, db)
+            c = self.counts
+            self.log(f"{'Done' if self.ok else 'Not finished'}: {c['new']} new, "
+                     f"{c['updated']} updated, {c['duplicate']} duplicates skipped, "
+                     f"{c['unchanged']} unchanged, {c['waiting']} waiting for your OK, "
+                     f"{c['skipped']} skipped by you, {c['failed']} failed.")
+            self._append_log(started)
+        if self.cfg.get("notify", True):
+            try:
+                notify_summary(self)
+            except Exception as ex:
+                self.log(f"(Couldn't show notification: {ex})")
+        return dict(self.counts)
 
-            total = len(all_items)
-            self.log(f"Checking {total} file(s)…")
-            for i, (m, it) in enumerate(all_items, 1):
-                if self.stop_flag.is_set():
-                    self.log("Stopped.")
-                    break
+    def _sync(self, db, sites, tmpdir) -> bool:
+        """Read the sites and download what's new. False if no site could be read."""
+        self._build_hash_index(db)
+        conns = []                  # (site, Moodle, every course you're enrolled in)
+        for site in sites:
+            self.log(f"{SITES[site]['label']}: reading your courses…")
+            try:
+                conn = connect(site, self.log)
+                if not conn:
+                    self._problem(site, "login", "please log in again.")
+                    continue
+                m, info = conn
+                courses = m.call("core_enrol_get_users_courses", userid=info["userid"])
+            except Exception as e:
+                self._problem(site, "offline" if isinstance(e, SiteUnreachable) else "error", str(e))
+                continue
+            if self.layout >= 3:
+                self._save_account(db, site, m, info)
+            conns.append((site, m, courses))
+        if not conns:
+            return False
+        terms = {}
+        if self.layout >= 3:        # semesters (and so course folders) before any item
+            try:
+                terms = self._plan_terms(db, conns)
+            except SiteUnreachable as e:      # half the courses could be numbered wrong for good
+                self._problem(e.site, "offline", str(e))
+                self.ok = False
+                return False
+            if terms is None:
+                self.log("Stopped.")
+                conns = []
+            else:
+                self._rename_courses(db)
+        all_items = []
+        for site, m, courses in conns:
+            try:
+                all_items += [(m, it) for it in self._items(db, site, m, courses, terms)]
+            except SiteUnreachable as e:
+                self._problem(site, "offline", str(e))
+
+        total, lost = len(all_items), set()
+        self.log(f"Checking {total} file(s)…")
+        for i, (m, it) in enumerate(all_items, 1):
+            if self.stop_flag.is_set():
+                self.log("Stopped.")
+                break
+            if it["site"] not in lost:
                 try:
                     self._process(m, db, it, tmpdir)
+                except SiteUnreachable as e:      # the rest of this site comes with the next check
+                    lost.add(it["site"])
+                    self._problem(it["site"], "offline", str(e))
                 except Exception as ex:   # one bad file must not stop the sync
                     self.counts["failed"] += 1
                     self.log(f"  ! failed: {it['filename']} ({ex})")
                     for t in tmpdir.glob("*.part"):
                         t.unlink(missing_ok=True)
-                self.progress(i, total)
+            self.progress(i, total)
+        return True
 
-            summary = dict(self.counts)
-            db.execute("INSERT INTO runs(started, finished, summary) VALUES(?,?,?)",
-                       (started, int(time.time()),
-                        json.dumps({"counts": summary, "changes": self.changes[:500]})))
-            db.commit()
-            write_index(self.root, db)
-            c = self.counts
-            self.log(f"Done: {c['new']} new, {c['updated']} updated, "
-                     f"{c['duplicate']} duplicates skipped, {c['unchanged']} unchanged, "
-                     f"{c['waiting']} waiting for your OK, {c['skipped']} skipped by you, "
-                     f"{c['failed']} failed.")
-            self._append_log(started)
-            if self.cfg.get("notify", True):
-                try:
-                    notify_summary(self)
-                except Exception as ex:
-                    self.log(f"(Couldn't show notification: {ex})")
-            return summary
-        finally:
-            db.close()
-            shutil.rmtree(tmpdir, ignore_errors=True)
+    def _items(self, db, site, m, courses, terms) -> list:
+        """Every file of a site's chosen courses."""
+        if self.layout >= 3:
+            sem_of = lambda c: terms[(site, c["id"])][1]   # noqa: E731
+        else:
+            sem_of = course_semester
+        seen = json.dumps(self.cfg.get("semesters_seen"), sort_keys=True)
+        new = note_new_semesters(self.cfg, site, {sem_of(c) for c in courses})
+        for sem in new:
+            self.log(f"New semester {sem} found, added to sync.")
+        if json.dumps(self.cfg["semesters_seen"], sort_keys=True) != seen:
+            try:
+                save_config(self.cfg)
+            except OSError as e:
+                self.log(f"Could not save settings: {e}")
+        excluded = set(map(str, self.cfg["excluded_courses"].get(site, [])))
+        n_all = len(courses)
+        courses = [c for c in courses if str(c["id"]) not in excluded
+                   and semester_allowed(self.cfg, sem_of(c))]
+        if self.cfg.get("semesters"):
+            sems = ", ".join(str(x).title() for x in self.cfg["semesters"])
+            self.log(f"  Semester filter ({sems}): syncing {len(courses)} of {n_all} course(s).")
+        extra = {}
+        if self.layout >= 3:
+            extra["dirs"] = {c["id"]: course_dir3(
+                site, course_title(db, terms[(site, c["id"])][0], c.get("shortname"),
+                                   c.get("fullname")), terms[(site, c["id"])][1])
+                for c in courses}
+        return self._collect(m, site, courses, db, **extra)
 
     def _rename_courses(self, db):
         """Course folders named with the code alone get the course's name ('CST-3115' ->
@@ -641,6 +718,8 @@ class Syncer:
             with open(self.root / STATE_DIR / "sync-log.txt", "a", encoding="utf-8") as f:
                 f.write(f"\n=== {fmt_time(started)} ===\n")
                 f.write(json.dumps(self.counts) + "\n")
+                for site, _, text in self.problems:
+                    f.write(f"{'problem':9} {SITES[site]['label']}: {text}\n")
                 for kind, rel, note in self.changes:
                     f.write(f"{kind:9} {rel}" + (f"  ({note})" if note else "") + "\n")
         except OSError:
