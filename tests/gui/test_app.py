@@ -4,26 +4,10 @@ import tkinter as tk
 
 import pytest
 
+from helpers import pump_until as _pump_until
 from uitlms.config import DEFAULT_CONFIG
 import uitlms.gui.app as appmod
 from uitlms.updater import RELEASES_PAGE, Release, UpdateError
-
-
-@pytest.fixture
-def app(host, tmp_path, monkeypatch):
-    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    cfg["root"] = str(tmp_path / "UIT-LMS")
-    cfg["theme"] = "light"
-    monkeypatch.setenv("UITLMS_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(appmod, "load_config", lambda: cfg)
-    monkeypatch.setattr(appmod, "save_config", lambda c: None)
-    monkeypatch.setattr(appmod, "has_login", lambda s: False)
-    monkeypatch.setattr(appmod, "load_login", lambda s: None)
-    monkeypatch.setattr(appmod, "load_password", lambda s: None)
-    a = appmod.App(autostart=False, root=host)
-    host.update()
-    yield a
-    a.close()
 
 
 def test_app_builds_without_logins(app):
@@ -255,17 +239,6 @@ def test_login_dialog_validates_empty(app):
         assert dlg.btn_go.enabled
     finally:
         dlg.destroy()
-
-
-def _pump_until(app, cond, seconds=30.0):
-    """Run the window until cond() holds. Returns as soon as it does; the long limit is
-    for slow machines (CI runners scanning every new file), not a wait."""
-    import time
-    end = time.time() + seconds
-    while time.time() < end and not cond():
-        app.win.update()
-        time.sleep(0.02)
-    return cond()
 
 
 def test_start_loads_home_dashboard(app, monkeypatch):

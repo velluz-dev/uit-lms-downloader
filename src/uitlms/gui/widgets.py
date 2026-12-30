@@ -538,10 +538,10 @@ class Banner(tk.Frame):
         if theme.has_icons:
             tk.Label(body, text=ICONS[icon], font=theme.icon_font(12), bg=bg, fg=fg).pack(
                 side="left", padx=(0, theme.px(10)))
-        tk.Label(body, textvariable=textvariable, font=theme.font("body_sb"), bg=bg, fg=fg).pack(
-            side="left")
+        self.link = None
         if action_text:
-            link = Link(body, theme, action_text + "  →", action, bg_key=bg_key, color_key="accent")
+            self.link = link = Link(body, theme, action_text + "  →", action, bg_key=bg_key,
+                                    color_key="accent")
             for w in [link] + link._labels:
                 w.configure(bg=bg)
             link.pack(side="right")
@@ -550,6 +550,10 @@ class Banner(tk.Frame):
             for w in [other] + other._labels:
                 w.configure(bg=bg)
             other.pack(side="right", padx=(0, theme.px(18)))
+        self.label = FitLabel(body, theme, textvariable.get(), font_role="body_sb")
+        self.label.configure(bg=bg, fg=fg)
+        self.label.pack(side="left", fill="x", expand=True)      # last: the links always have room
+        textvariable.trace_add("write", lambda *_: self.label.set(textvariable.get()))
         self._colors = (bg, border, outer)
         self.bind("<Configure>", self._redraw)
 

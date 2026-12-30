@@ -5,10 +5,14 @@ Tcl library files are being read ("Can't find a usable init.tcl"), so the root
 is created once, with retries, and each test gets its own Toplevel.
 """
 
+import json
 import time
 import tkinter as tk
 
 import pytest
+
+import uitlms.gui.app as appmod
+from uitlms.config import DEFAULT_CONFIG
 
 
 @pytest.fixture(scope="session")
@@ -34,3 +38,24 @@ def host(tk_root):
     top.withdraw()
     yield top
     top.destroy()
+
+
+@pytest.fixture
+def app(host, tmp_path, monkeypatch, request):
+    """The window with an empty download folder and no login. For a sharper screen, give it a
+    DPI: @pytest.mark.parametrize("app", [96.0, 192.0], indirect=True)."""
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    cfg["root"] = str(tmp_path / "UIT-LMS")
+    cfg["theme"] = "light"
+    monkeypatch.setenv("UITLMS_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(appmod, "load_config", lambda: cfg)
+    monkeypatch.setattr(appmod, "save_config", lambda c: None)
+    monkeypatch.setattr(appmod, "has_login", lambda s: False)
+    monkeypatch.setattr(appmod, "load_login", lambda s: None)
+    monkeypatch.setattr(appmod, "load_password", lambda s: None)
+    if hasattr(request, "param"):
+        monkeypatch.setattr(host, "winfo_fpixels", lambda v: request.param)
+    a = appmod.App(autostart=False, root=host)
+    host.update()
+    yield a
+    a.close()

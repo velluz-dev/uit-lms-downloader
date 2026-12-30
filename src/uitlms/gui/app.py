@@ -411,6 +411,20 @@ class App:
         self.tabs.set_text("queue", f"Queue ({n})" if n else "Queue")
         self.pages["home"].apply(d)
 
+    def keeps_trying(self, d) -> bool:
+        """Does the window look for the LMS again by itself? Not before the first good check,
+        and not for a student who turned checking on opening off."""
+        p = d.get("problem")
+        return bool(p and p["kind"] == "offline" and d["last"] and self.cfg.get("sync_on_open", True))
+
+    def fix_problem(self):
+        """The link on Home's yellow bar."""
+        p = (self.last_dash or {}).get("problem")
+        if p and p["kind"] == "login":
+            self.open_login(p["site"])
+        else:
+            self.sync_now()
+
     def layout(self) -> int:
         return int(self.cfg.get("layout") or 1)
 

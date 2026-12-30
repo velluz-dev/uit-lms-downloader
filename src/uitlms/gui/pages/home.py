@@ -4,6 +4,7 @@ import time
 import tkinter as tk
 import webbrowser
 
+from ...constants import SITES
 from ...notifications import _plural, _short_course
 from ..dashboard import _upload_time, friendly_date, friendly_when
 from ..table import Column, DataTable
@@ -11,6 +12,7 @@ from ..widgets import Banner, Button, Card, FitLabel, Link, ProgressBar, ScrollF
 
 METRICS = ["Lectures", "Tutorials", "Assignments", "Tests"]
 TYPES = ["Lectures", "Tutorials", "Assignments", "Tests", "Reference Books", "Others"]
+MISSED = {"offline": "didn't answer", "login": "needs you to log in", "error": "had a problem"}
 
 
 class HomePage(tk.Frame):
@@ -48,6 +50,10 @@ class HomePage(tk.Frame):
              icon="folder").pack(side="left")
         self.prog = ProgressBar(b, th)
         self.prog.grid(row=1, column=0, columnspan=4, sticky="we", pady=(th.px(18), 0))
+
+        # ---- why the last check failed (shown until one is good)
+        self.problem_var = tk.StringVar()
+        self.problem_banner = Banner(page, th, self.problem_var, "Try again", app.fix_problem)
 
         # ---- queue banner (shown only when files are waiting)
         self.banner_var = tk.StringVar()
@@ -212,19 +218,52 @@ class HomePage(tk.Frame):
         self._fill_deadlines(d["deadlines"])
         if d["last"]:
             when, cnt = d["last"]
-            self.last.set(f"Last sync {friendly_date(when)}  ·  {cnt.get('new', 0)} new, "
-                          f"{cnt.get('updated', 0)} updated"
-                          + (f"  ·  auto-sync daily at {cfg.get('auto_time')}"
-                             if cfg.get("auto_sync") else ""))
+            parts = [f"Last sync {friendly_date(when)}",
+                     f"{cnt.get('new', 0)} new, {cnt.get('updated', 0)} updated"
+                     + (f", {cnt['failed']} failed" if cnt.get("failed") else "")]
+            parts += [f"{SITES[site]['label']} {MISSED[kind]}" for site, kind, _ in d.get("missed", ())]
+            if cfg.get("auto_sync"):
+                parts.append(f"auto-sync daily at {cfg.get('auto_time')}")
+            self.last.set("  ·  ".join(parts))
         else:
             self.last.set("Not synced yet")
+        self._show_problem(d)
         n = d["waiting"]
         if n:
             self.banner_var.set(f"{_plural(n, 'file')} waiting for your OK "
                                 "(exe, reference book or big zip)")
-            self.banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
+            self._show(self.banner)
         else:
             self.banner.pack_forget()
+
+    def _show(self, banner):
+        """Show a bar under the sync card; the one about a failed check stays on top."""
+        first = self.problem_banner
+        under = first if banner is not first and first.winfo_manager() else self._sync_card
+        banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=under)
+
+    def _show_problem(self, d):
+        p = d.get("problem")
+        if not p:
+            self.problem_banner.pack_forget()
+            return
+        site, action = SITES[p["site"]]["label"], "Try again"
+        if p["kind"] == "offline":
+            text = f"Couldn't reach {site}."
+            if d["last"]:
+                text += f" Last good check: {friendly_date(d['last'][0])}."
+            if self.app.keeps_trying(d):
+                text += " The app keeps trying by itself."
+        elif p["kind"] == "login":
+            text, action = (f"{site} needs you to log in again. New files aren't downloading "
+                            "until you do."), "Log in"
+        else:
+            why = " ".join(p["text"].split())
+            text = ("The last check stopped with an error: "
+                    + (why if len(why) <= 80 else why[:79] + "…"))
+        self.problem_var.set(text)
+        self.problem_banner.link.label.configure(text=action + "  →")
+        self._show(self.problem_banner)
 
     def _fill_recent(self, recent):
         th, flt = self.app.theme, self.app.state["filter"]
@@ -268,14 +307,14 @@ class HomePage(tk.Frame):
     def show_layout_banner(self, n):
         self.layout_var.set(f"New folder layout: move your {_plural(n, 'file')} into "
                             "UIT_lms / Archive > Semester > course folders?")
-        self.layout_banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
+        self._show(self.layout_banner)
 
     def hide_layout_banner(self):
         self.layout_banner.pack_forget()
 
     def show_update_banner(self, version):
         self.update_var.set(f"Version {version} is available.")
-        self.update_banner.pack(fill="x", pady=(self.app.theme.px(14), 0), after=self._sync_card)
+        self._show(self.update_banner)
 
     def hide_update_banner(self):
         self.update_banner.pack_forget()

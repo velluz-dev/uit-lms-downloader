@@ -140,6 +140,15 @@ def test_error_is_recorded_and_raised(world, monkeypatch):
     assert world.ask(lambda db: db.execute("SELECT COUNT(*) FROM assignments").fetchone()[0]) == 0
 
 
+def test_an_error_without_words_is_named(world, monkeypatch):
+    def no_words(*a, **k):
+        raise MemoryError()                       # str() of it is empty
+    monkeypatch.setattr(syncmod.Syncer, "_plan_terms", no_words)
+    with pytest.raises(MemoryError):
+        world.sync()
+    assert world.ask(last_run).problems == [["lms", "error", "MemoryError"]]
+
+
 def test_the_error_itself_is_reported_when_it_cant_be_recorded(world, monkeypatch):
     def fail(message):
         def f(*a, **k):

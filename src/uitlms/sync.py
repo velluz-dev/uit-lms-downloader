@@ -46,6 +46,10 @@ def _upload_times(sections) -> list:
             for f in mod.get("contents") or [] if f.get("type") == "file"]
 
 
+def _words(ex: Exception) -> str:
+    return str(ex) or type(ex).__name__
+
+
 class Syncer:
     def __init__(self, cfg: dict, log=print, progress=None, stop_flag=None):
         self.cfg = cfg
@@ -583,7 +587,7 @@ class Syncer:
             db.rollback()                           # nothing half-read is kept
             try:
                 record_run(db, started, self.counts, self.changes[:500],
-                           [[main, "error", str(ex)]] + self.problems, ok=False)
+                           [[main, "error", _words(ex)]] + self.problems, ok=False)
             except Exception:                       # e.g. a full disk: the error itself matters
                 pass
             raise
@@ -625,7 +629,8 @@ class Syncer:
                 m, info = conn
                 courses = m.call("core_enrol_get_users_courses", userid=info["userid"])
             except Exception as e:
-                self._problem(site, "offline" if isinstance(e, SiteUnreachable) else "error", str(e))
+                self._problem(site, "offline" if isinstance(e, SiteUnreachable) else "error",
+                              _words(e))
                 continue
             if self.layout >= 3:
                 self._save_account(db, site, m, info)
