@@ -67,22 +67,22 @@ def check_due(root, cfg: dict, just_logged_in=False) -> bool:
     good, last = _ask(root, lambda db: (runs.last_good(db), runs.last_run(db))) or (None, None)
     if not good:
         return False
-    if just_logged_in and last.why == "login":
+    if just_logged_in and any(kind == "login" for _, kind, _ in last.problems):
         return True
     if not cfg.get("sync_on_open", True):
         return False
     return last.why in ("offline", "login") or not 0 <= runs.clock() - last.finished < HOUR
 
 
-def note_offline(root, site: str, log):
-    """The site doesn't answer: say so, and remember it so that Home can tell the student."""
+def note_offline(root, site: str) -> str:
+    """The site doesn't answer: remember it, so that Home can tell the student. Returns the text."""
     text = f"Couldn't reach {SITES[site]['label']}."
-    log(text + " Trying again until it answers.")
     db = open_db(Path(root))
     try:
         runs.record_run(db, int(runs.clock()), {}, problems=[(site, "offline", text)], ok=False)
     finally:
         db.close()
+    return text
 
 
 def _wait(seconds: int) -> bool:
@@ -141,7 +141,7 @@ def run_daily(log) -> int:
                     return 1
         elif not told:
             told = True
-            note_offline(root, sites[0], log)
+            log(note_offline(root, sites[0]) + " Trying again until it answers.")
         if waited >= GIVE_UP:
             log(f"{fmt_time(runs.clock())}: still no answer. The next check starts by itself.")
             return 1

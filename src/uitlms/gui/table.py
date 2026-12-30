@@ -131,6 +131,12 @@ class DataTable(tk.Frame):
     def selected_ids(self) -> list:
         return [self.rows[i]["id"] for i in sorted(self.selection.selected) if i < len(self.rows)]
 
+    def select(self, row_ids):
+        wanted = set(row_ids)
+        self.selection.selected = {i for i, r in enumerate(self.rows) if r["id"] in wanted}
+        self.redraw()
+        self.on_select()
+
     def set_empty(self, icon, title, subtitle):
         if self._empty is not None:
             self._empty.destroy()

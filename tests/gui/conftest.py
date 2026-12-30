@@ -40,6 +40,10 @@ def host(tk_root):
     top.destroy()
 
 
+def no_real_task(*a):
+    raise RuntimeError("tests don't touch the Task Scheduler")
+
+
 @pytest.fixture
 def app(host, tmp_path, monkeypatch, request):
     """The window with an empty download folder and no login. For a sharper screen, give it a
@@ -53,6 +57,9 @@ def app(host, tmp_path, monkeypatch, request):
     monkeypatch.setattr(appmod, "has_login", lambda s: False)
     monkeypatch.setattr(appmod, "load_login", lambda s: None)
     monkeypatch.setattr(appmod, "load_password", lambda s: None)
+    monkeypatch.setattr(appmod, "reachable", lambda s: False)
+    for name in ("schedule_daily", "unschedule_daily"):
+        monkeypatch.setattr(appmod, name, no_real_task)
     if hasattr(request, "param"):
         monkeypatch.setattr(host, "winfo_fpixels", lambda v: request.param)
     a = appmod.App(autostart=False, root=host)

@@ -47,11 +47,12 @@ class Laptop:
         self.now += 1 if up else 9      # a site that doesn't answer takes a while to give up on
         return up
 
-    def record(self, kind=None):
+    def record(self, kind=None, missed=None):
         db = open_db(self.root)
         try:
             record_run(db, self.now, {"unchanged": 0 if kind else 900}, ok=not kind,
-                       problems=[["lms", kind, "why"]] if kind else [])
+                       problems=[["lms", kind, "why"]] if kind else
+                       [["archive", missed, "why"]] if missed else [])
         finally:
             db.close()
 
@@ -131,6 +132,8 @@ def test_check_due_when_the_app_opens(laptop):
     assert not due() and not due(just_logged_in=True)
     w.record("login")
     assert not due() and due(just_logged_in=True)             # logging in fixes it
+    w.record(missed="login")
+    assert not due() and due(just_logged_in=True)             # LMS Archive alone wanted it
     w.cfg["sync_on_open"] = True
     w.record()
     w.now -= 5 * HOUR                                         # the clock was wrong before

@@ -75,6 +75,9 @@ class SettingsPage(tk.Frame):
         Button(auto, th, "Save schedule",
                lambda: app.apply_schedule(bool(self.auto_var.get()), self.time_var.get())).pack(
             anchor="w", pady=(th.px(12), 0))
+        self.open_var = tk.BooleanVar(value=cfg.get("sync_on_open", True))
+        Checkbox(auto, th, "Check for new files when I open the app", self.open_var,
+                 command=self._open_check_changed).pack(anchor="w", pady=(th.px(14), 0))
 
         # ---- notifications
         note = section(1, 1, "Notifications")
@@ -157,6 +160,7 @@ class SettingsPage(tk.Frame):
         cfg = self.app.cfg
         cfg["notify"] = bool(self.notify_var.get())
         cfg["check_updates"] = bool(self.updates_var.get())
+        cfg["sync_on_open"] = bool(self.open_var.get())
         for key, var in (("ask_zip_mb", self.zip_var), ("max_file_mb", self.big_var)):
             try:
                 cfg[key] = max(0.0, float(var.get()))
@@ -178,6 +182,11 @@ class SettingsPage(tk.Frame):
     def _save(self):
         self.commit()
         self.app.save_cfg()
+
+    def _open_check_changed(self):
+        self._save()
+        if self.app.last_dash is not None:        # Home's yellow bar says whether the app keeps trying
+            self.app.apply_dashboard(self.app.last_dash)
 
     def _updates_changed(self):
         self._save()

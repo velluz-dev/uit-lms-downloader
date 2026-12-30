@@ -91,8 +91,7 @@ class QueuePage(tk.Frame):
             on_select=self._refresh_bar,
             empty=("inbox", "Nothing waiting", "Files that need your OK will show up here."))
         self.table.pack(fill="both", expand=True)
-        self.data: list = []
-        self.saved: list = []            # each row's decision as stored, to spot unsaved changes
+        self.data: list = []             # App.waiting: "saved" is each row's decision as stored
         self._busy = False
         if app.waiting_loaded:
             self.apply(app.waiting)
@@ -101,9 +100,12 @@ class QueuePage(tk.Frame):
 
     # ---------------------------------------------------------------- data
     def apply(self, rows):
+        """Show these rows. The ones that were selected stay selected."""
+        picked = {(r["site"], r["key"]) for r in map(self.data.__getitem__, self.table.selected_ids())}
         self.data = rows
-        self.saved = [r["decision"] for r in rows]
         out = []
+        for r in rows:
+            r.setdefault("saved", r["decision"])
         for i, r in enumerate(rows):
             src = " › ".join(x for x in (course_dir_name(r["course"]), r["week"], r["module"]) if x)
             out.append({"id": i, "choice": CHOICE[r["decision"]], "file": self._file(i),
@@ -111,16 +113,18 @@ class QueuePage(tk.Frame):
                         "up": friendly_date(r["time_created"] or r["time_modified"]),
                         "size": fmt_size(r["size"])})
         self.table.set_rows(out)
+        if picked:
+            self.table.select(i for i, r in enumerate(rows) if (r["site"], r["key"]) in picked)
         total = sum(r["size"] or 0 for r in rows)
         self.count.configure(text=f"{len(rows)} files  ·  {fmt_size(total)}" if rows else "")
         self._refresh_bar()
 
     def _file(self, i):
-        changed = self.data[i]["decision"] != self.saved[i]
+        changed = self.data[i]["decision"] != self.data[i]["saved"]
         return (self.data[i]["filename"], "Not saved" if changed else None, "info")
 
     def _changed(self) -> list:
-        return [i for i, r in enumerate(self.data) if r["decision"] != self.saved[i]]
+        return [i for i, r in enumerate(self.data) if r["decision"] != r["saved"]]
 
     def _refresh_bar(self):
         n_sel, n_all = len(self.table.selected_ids()), len(self.table.rows)
@@ -182,6 +186,7 @@ class QueuePage(tk.Frame):
         if not messagebox.askyesno(APP_NAME, "Save your choices?\n\n" + "\n".join(lines),
                                    parent=self.app.win):
             return
+        self.table.select(())
         self.app.save_decisions(self.choices())
 
     def apply_busy(self, on):

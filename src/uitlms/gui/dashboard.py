@@ -28,6 +28,22 @@ def _upload_time(r):
     return r["time_created"] or r["time_modified"] or 0
 
 
+def _stamp(run):
+    return (run.id, run.finished)
+
+
+def newest_check(root: Path):
+    """dashboard_data's stamp alone, for asking often. None before the first check."""
+    if not (root / STATE_DIR / "state.db").exists():
+        return None
+    db = open_db(root)
+    try:
+        last = last_run(db)
+        return _stamp(last) if last else None
+    finally:
+        db.close()
+
+
 def dashboard_data(root: Path, semester=None) -> dict:
     """semester: None = all, an int, or "other".
     last: the last good check (finished, counts); missed: sites it couldn't read;
@@ -73,7 +89,7 @@ def dashboard_data(root: Path, semester=None) -> dict:
         if good:
             out["last"], out["missed"] = (good.finished, good.counts), good.problems
         if last:
-            out["stamp"] = (last.id, last.finished)
+            out["stamp"] = _stamp(last)
             if not last.ok:
                 out["problem"] = dict(zip(("site", "kind", "text"), last.problems[0]))
         out["waiting"] = db.execute(

@@ -4,7 +4,7 @@ import tkinter as tk
 
 import pytest
 
-from helpers import pump_until as _pump_until
+from helpers import one_file as _one_file, pump_until as _pump_until, terms_world as _terms_world
 from uitlms.config import DEFAULT_CONFIG
 import uitlms.gui.app as appmod
 from uitlms.updater import RELEASES_PAGE, Release, UpdateError
@@ -456,7 +456,7 @@ def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
         def __init__(self, *a, **k):
             pass
 
-        def run(self):
+        def run(self, on_wait=None):
             return {}
     monkeypatch.setattr(appmod, "Syncer", FakeSyncer)
     monkeypatch.setattr(appmod, "has_login", lambda s: True)
@@ -467,29 +467,6 @@ def test_leftover_old_files_after_sync_show_banner_not_move(app, monkeypatch):
     assert _pump_until(app, lambda: home.layout_banner.winfo_manager() == "pack")
     assert "3 files" in home.layout_var.get()
     assert moved == []
-
-
-def _terms_world(app):
-    """Layout 3 on disk: CST-3115 in Semester 5 (worked out), CST-2402 in Semester 4 (by hand)."""
-    from uitlms.db import open_db, save_term
-    app.cfg["layout"] = 3
-    root = app.root_dir()
-    db = open_db(root)
-    for site, code, sem, src, t in (("lms", "CST-3115", 5, "time", 1_765_000_000),
-                                    ("archive", "CST-2402", 4, "you", 1_750_000_000),
-                                    ("archive", "CST-1101", 1, "time", 1_700_000_000)):
-        course = f"{'UIT_lms' if site == 'lms' else 'Archive'}/Semester {sem}/{code}"
-        rel = f"{course}/Lecture/{code}.pdf"
-        (root / rel).parent.mkdir(parents=True)
-        (root / rel).write_bytes(code.encode())
-        db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path,"
-                   " status, sha256, time_created) VALUES(?,?,?,'Lectures','00 General','',?,?,'new',?,?)",
-                   (site, f"k-{code}", course, f"{code}.pdf", rel, code, t))
-        db.execute("INSERT INTO sorting VALUES(?,?,'Lectures','name',1,?,'[]')", (site, f"k-{code}", code))
-        save_term(db, f"{site}:{code}", t, sem, src)
-    db.commit()
-    db.close()
-    return root
 
 
 LMS_COURSES = [("lms", {"id": 3, "shortname": "CST-3115-Sec-D", "fullname": "CST-3115 Software Eng"}),
@@ -572,22 +549,6 @@ def test_type_menu_waits_while_busy(app, monkeypatch):
     app.pages["home"].type_menu(0, 10, 10)
     assert [it[:2] for it in shown[-1]] == [("Wait until the sync finishes", None)]
     app.state["busy"] = False
-
-
-def _one_file(app):
-    from uitlms.db import open_db
-    root = app.root_dir()
-    course = "Semester 4/CST-4104 Artificial Intelligence"
-    old = f"{course}/Lectures/AI.pdf"
-    (root / old).parent.mkdir(parents=True)
-    (root / old).write_bytes(b"ai")
-    db = open_db(root)
-    db.execute("INSERT INTO files(site, key, course, category, week, module, filename, rel_path, status,"
-               " sha256) VALUES('lms','k1',?,'Lectures','02 Tutorials','AI Note','AI.pdf',?,'new','h')",
-               (course, old))
-    db.commit()
-    db.close()
-    return root, course, old
 
 
 def test_set_type_refuses_while_busy(app):

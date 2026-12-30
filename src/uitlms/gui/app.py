@@ -14,30 +14,33 @@ import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import messagebox
 
+from ..autosync import check_due, note_offline, wait_time
 from ..config import DEFAULT_CONFIG, load_config, save_config
 from ..constants import APP_NAME, APP_VERSION, SITES, STATE_DIR
 from ..db import load_terms, open_db, save_term
 from ..credentials import delete_login, delete_password, keyring_ok, load_login, load_password
 from ..index_page import write_index
 from ..layout import target_rel
-from ..moodle import connect, has_login
+from ..lock import SyncBusy, sync_lock
+from ..moodle import connect, has_login, reachable
 from ..naming import course_semester, unique_path
 from ..notifications import notify
 from ..paths import resource_dir
 from ..pending import list_waiting, set_decisions
 from ..reorganize import _prune, apply_moves, finish_layout, needs_reorganize, plan_moves
-from ..scheduler import schedule_daily, unschedule_daily
+from ..scheduler import schedule_daily, task_mark, task_outdated, unschedule_daily, valid_time
 from ..semesters import course_key, current_semester, latest_semester, shift_semesters
 from ..sync import Syncer
 from ..updater import (RELEASES_PAGE, UpdateError, cleanup_old, download_update, folder_writable,
                        is_newer, latest_release, relaunch, swap_in)
-from .dashboard import dashboard_data
+from .dashboard import dashboard_data, newest_check
 from .theme import ICONS, Theme, enable_dpi_awareness, resolve_mode
 from .widgets import Dropdown, MenuButton, Tabs
 
 LOG_PREFIXES = ("+ ", "~ ", "= ", "? ", "! ", "- ")
 FROZEN = getattr(sys, "frozen", False)      # running as the .exe: only then it updates itself
 DAY = 86400
+WATCH = 30                                  # seconds between looks at what the daily check did
 
 
 def _exe() -> Path:
@@ -55,12 +58,17 @@ class App:
         self.status_text = "Ready"
         self.progress = (0, 0)
         self.last_dash = None
-        self.waiting: list = []          # rows from list_waiting; "decision" edited in place
-        self.waiting_loaded = False
+        self.waiting: list = []          # rows from list_waiting plus "saved", the decision as
+        self.waiting_loaded = False      # stored; the Queue page edits "decision" in place
+        self._approved = None            # note for a sync to start when the running one ends
         self._busy_jobs = 0              # worker jobs running; busy while any is
         self.layout_pending = 0          # files waiting for the one-time folder move
         self.update_release = None       # newest release found this run (updater.Release)
         self.terms = {}                  # layout 3: course key -> (active, semester, source)
+        self._tries = 0                  # looks at a site that doesn't answer, so far
+        self._probing = False            # one of them is under way
+        self._retry_job = self._watch_job = None
+        self._watched = time.time()
         self._owns_root = root is None
         self.win = root if root is not None else tk.Tk()
         self.win.title(APP_NAME)
@@ -181,10 +189,12 @@ class App:
         self._show_update_if_due()
 
     def close(self):
-        try:
-            self.win.after_cancel(self._pump_job)
-        except (tk.TclError, ValueError):
-            pass
+        for job in (self._pump_job, self._watch_job, self._retry_job):
+            try:
+                if job is not None:
+                    self.win.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
         if self._owns_root:
             self.win.destroy()
         elif self.frame is not None:
@@ -203,10 +213,103 @@ class App:
         self.refresh_terms()
         self.reload_waiting()
         if any(has_login(s) for s in SITES):
-            self.in_thread(self.load_courses)
+            self.in_thread(self.open_check)
         else:
             self.win.after(400, lambda: self.open_login("lms"))
         self.start_updates()
+        self.start_schedule()
+        self._watch()
+
+    # ================================================================ checks by itself
+    def open_check(self, just_logged_in=False):
+        """Worker, when the window opens or after logging in: read the course list, and look
+        for new files if a check is due. If the LMS doesn't answer Home says so, and _retry
+        comes back here."""
+        site = self._main_site()
+        due = bool(site) and check_due(self.root_dir(), self.cfg, just_logged_in)
+        if due and not reachable(site):
+            self.log(note_offline(self.root_dir(), site))
+            self.q.put(("call", self.refresh_dashboard))
+            return
+        self.load_courses()
+        if due:
+            self._sync_work(quiet=True)
+
+    @staticmethod
+    def _main_site():
+        """The site a check is about (see runs.py), or None when not logged in anywhere."""
+        return next((s for s in SITES if has_login(s)), None)
+
+    def _plan_retry(self):
+        """While the LMS is away: look again now and then, waiting like the daily check."""
+        if self.last_dash is None or not self.keeps_trying(self.last_dash):
+            self._tries = 0
+            if self._retry_job is not None:
+                self.win.after_cancel(self._retry_job)
+                self._retry_job = None
+        elif self._retry_job is None and not self._probing:
+            self._retry_job = self.win.after(int(wait_time(self._tries) * 1000), self._retry)
+
+    def _retry(self):
+        self._retry_job = None
+        if self.state["busy"]:
+            self._plan_retry()
+            return
+        self._probing = True
+
+        def look():
+            site = self._main_site()
+            return bool(site) and reachable(site)
+        self.bg(look, self._tried)
+
+    def _tried(self, answers):
+        self._probing = False
+        if answers is True and not self.state["busy"]:
+            self._tries = 0
+            self.stop.clear()
+            self.in_thread(self.open_check)
+        else:
+            self._tries += 1
+            self._plan_retry()
+
+    def _watch(self):
+        """Now and then: has the laptop just woken up? Has the daily check finished?"""
+        now = time.time()
+        if now - self._watched > 3 * WATCH:             # it slept: the LMS may be back soon
+            self._tries = 0
+            if self._retry_job is not None:
+                self.win.after_cancel(self._retry_job)
+                self._retry_job = None
+                self._plan_retry()
+        self._watched = now
+        if self.last_dash is not None and not self.state["busy"]:
+            root = self.root_dir()
+            self.bg(lambda: newest_check(root), self._notice)
+        self._watch_job = self.win.after(int(WATCH * 1000), self._watch)
+
+    def _notice(self, stamp):
+        """Another program's check has finished: show what it did."""
+        if isinstance(stamp, Exception) or self.state["busy"] or stamp == self.last_dash.get("stamp"):
+            return
+        self.refresh_dashboard()
+        self.refresh_terms()
+        self.reload_waiting()
+
+    def start_schedule(self):
+        """Exe only: make the daily task again if an older version made it, or for an exe that
+        has been moved or renamed since."""
+        if not (FROZEN and self.cfg.get("auto_sync") and task_outdated(self.cfg)):
+            return
+        hhmm = self.cfg.get("auto_time")
+
+        def done(res):
+            if isinstance(res, Exception):               # tried again next time
+                self.log(f"Couldn't update the daily sync in Task Scheduler: {res}")
+                return
+            self.cfg["auto_task"] = task_mark()
+            self.save_cfg()
+            self.log("Updated the daily sync in Task Scheduler.")
+        self.bg(lambda: schedule_daily(hhmm), done)
 
     # ================================================================ updates
     def start_updates(self):
@@ -374,6 +477,9 @@ class App:
                 elif kind == "busy":
                     self._busy_jobs = max(0, self._busy_jobs + (1 if val else -1))
                     self.set_busy(self._busy_jobs > 0)
+                    if self._approved and not self._busy_jobs:
+                        note, self._approved = self._approved, None
+                        self.sync_now(note)
                 elif kind == "courses":
                     self.state["courses"] = val
                     self.pages["courses"].set_courses(val)
@@ -410,6 +516,7 @@ class App:
         n = d["waiting"]
         self.tabs.set_text("queue", f"Queue ({n})" if n else "Queue")
         self.pages["home"].apply(d)
+        self._plan_retry()
 
     def keeps_trying(self, d) -> bool:
         """Does the window look for the LMS again by itself? Not before the first good check,
@@ -461,11 +568,17 @@ class App:
         self.bg(lambda: list_waiting(root), self._apply_waiting)
 
     def _apply_waiting(self, rows):
+        """Show the queue as stored, with the student's unsaved choices on top."""
         if isinstance(rows, Exception):
             return
-        self.waiting = [dict(r) for r in rows]
-        self.waiting_loaded = True
-        self.pages["queue"].apply(self.waiting)
+        unsaved = {(r["site"], r["key"]): r["decision"] for r in self.waiting
+                   if r["decision"] != r["saved"]}
+        rows = [dict(r, saved=r["decision"],
+                     decision=unsaved.get((r["site"], r["key"]), r["decision"])) for r in rows]
+        if self.waiting_loaded and rows == self.waiting:
+            return
+        self.waiting, self.waiting_loaded = rows, True
+        self.pages["queue"].apply(rows)
 
     def save_decisions(self, choices):
         """choices: [(site, key, 'yes'|'no'|None)] from the Queue page."""
@@ -557,7 +670,9 @@ class App:
         self.log(f"Logged in to {SITES[site]['label']} as "
                  f"{info.get('fullname') or info.get('username')}.")
         self.refresh_accounts()
-        self.in_thread(self.load_courses)
+        if not self.state["busy"]:
+            self.stop.clear()
+        self.in_thread(lambda: self.open_check(just_logged_in=True))
 
     # ================================================================ actions
     def load_courses(self):
@@ -578,8 +693,12 @@ class App:
         self.q.put(("courses", rows))
         self.q.put(("call", self.refresh_accounts))
 
+    def _say_waiting(self):
+        self.log("Waiting for the background check to finish…")
+
     def sync_now(self, note=None):
         if self.state["busy"]:
+            self._approved = note or self._approved
             return
         if not any(has_login(s) for s in SITES):
             self.open_login("lms")
@@ -588,26 +707,31 @@ class App:
         self.stop.clear()
         if note:
             self.log(note)
+        self.in_thread(self._sync_work)
 
-        def work():
-            sy = Syncer(self.cfg, log=self.log, progress=lambda d, t: self.q.put(("prog", (d, t))),
-                        stop_flag=self.stop)
-            sy.run()
+    def _sync_work(self, quiet=False):
+        """Worker: one check for new files. If the folder is taken, one the student asked for
+        waits its turn; a quiet one, started by the window itself, steps aside. A quiet one
+        never takes the student to another tab."""
+        sy = Syncer(self.cfg, log=self.log, progress=lambda d, t: self.q.put(("prog", (d, t))),
+                    stop_flag=self.stop)
+
+        def after():
+            self.refresh_dashboard()
+            self.refresh_accounts()
+            self.refresh_terms()
+            self.reload_waiting()
+            if sy.new_pending and not quiet:
+                self.select_tab("queue")
+        try:
+            sy.run(on_wait=None if quiet else self._say_waiting)
             left = needs_reorganize(self.root_dir(), {"layout": 1}) if sy.layout >= 3 else 0
             if left:                        # old-layout files: ask again, never move silently
                 self.q.put(("call", lambda: self._apply_layout(left)))
-
-            def after():
-                self.refresh_dashboard()
-                self.refresh_accounts()
-                self.refresh_terms()
-                if sy.new_pending:
-                    self.reload_waiting()
-                    self.select_tab("queue")
-                else:
-                    self.reload_waiting()
+        except SyncBusy:
+            self.log("Another sync is running already." if quiet else "Stopped.")
+        finally:
             self.q.put(("call", after))
-        self.in_thread(work)
 
     # ================================================================ folder layout
     def refresh_layout(self):
@@ -633,15 +757,18 @@ class App:
         before anything moved."""
         db = open_db(root)
         try:
-            self.q.put(("call", lambda: self.pages["home"].set_status("Sorting your files…")))
-            prog = lambda d, t: self.q.put(("prog", (d, t)))       # noqa: E731
-            moves = plan_moves(root, db, self.cfg, progress=prog, stop=self.stop, only_old=True)
-            if self.stop.is_set():
-                return None
-            self.log(f"Moving {len(moves)} file(s) into the new folders…")
-            counts = apply_moves(root, db, moves, self.log, progress=prog, stop=self.stop)
-            write_index(root, db)
-            return counts
+            with sync_lock(root, self._say_waiting, self.stop):
+                self.q.put(("call", lambda: self.pages["home"].set_status("Sorting your files…")))
+                prog = lambda d, t: self.q.put(("prog", (d, t)))       # noqa: E731
+                moves = plan_moves(root, db, self.cfg, progress=prog, stop=self.stop, only_old=True)
+                if self.stop.is_set():
+                    return None
+                self.log(f"Moving {len(moves)} file(s) into the new folders…")
+                counts = apply_moves(root, db, moves, self.log, progress=prog, stop=self.stop)
+                write_index(root, db)
+                return counts
+        except SyncBusy:
+            return None
         finally:
             db.close()
 
@@ -688,16 +815,19 @@ class App:
         def work():
             db = open_db(root)
             try:
-                change(db)
-                db.commit()
-                if self.layout() >= 3 and (root / STATE_DIR / "state.db").exists():
-                    self.log(note)
-                    moves = plan_moves(root, db, self.cfg, only_old=False, stop=self.stop)
-                    counts = apply_moves(root, db, moves, self.log,
-                                         progress=lambda d, t: self.q.put(("prog", (d, t))),
-                                         stop=self.stop)
-                    write_index(root, db)
-                    self._log_moved(counts)
+                with sync_lock(root, self._say_waiting, self.stop):
+                    change(db)
+                    db.commit()
+                    if self.layout() >= 3:
+                        self.log(note)
+                        moves = plan_moves(root, db, self.cfg, only_old=False, stop=self.stop)
+                        counts = apply_moves(root, db, moves, self.log,
+                                             progress=lambda d, t: self.q.put(("prog", (d, t))),
+                                             stop=self.stop)
+                        write_index(root, db)
+                        self._log_moved(counts)
+            except SyncBusy:
+                self.log("Stopped. Nothing was changed.")
             finally:
                 db.close()
 
@@ -726,17 +856,19 @@ class App:
         if self.state["busy"]:
             self.log("Wait until the sync finishes, then try again.")
             return
-        before = current_semester(self.cfg)
-        self.cfg["current_semester"] = int(n) if n else None
-        self.save_cfg()
         if not n:
+            self.cfg["current_semester"] = None
+            self.save_cfg()
             return
 
-        def change(db):
+        def change(db):                     # reads the old number only now: a double click shifts once
             terms = load_terms(db)
-            old = before or latest_semester(terms)
+            old = current_semester(self.cfg) or latest_semester(terms)
             for ck, sem in shift_semesters(terms, int(n) - old if old else 0).items():
                 save_term(db, ck, terms[ck][0], sem, "time")
+            db.commit()
+            self.cfg["current_semester"] = int(n)
+            self.save_cfg()
         self._relayout(change, f"Current semester is now {n}: renumbering semesters…")
 
     def set_type(self, site, key, category):
@@ -747,6 +879,10 @@ class App:
         root = self.root_dir()
 
         def work():
+            with sync_lock(root, self._say_waiting):
+                return move()
+
+        def move():
             db = open_db(root)
             try:
                 r = db.execute("SELECT course, week, rel_path, sha256 FROM files "
@@ -803,16 +939,15 @@ class App:
 
     def stop_sync(self):
         self.stop.set()
+        self._approved = None
 
     def apply_schedule(self, enabled: bool, hhmm: str):
+        hhmm = hhmm.strip()
         try:
-            self.cfg["auto_time"] = hhmm.strip()
-            if enabled:
-                msg = schedule_daily(self.cfg["auto_time"])
-                self.cfg["auto_sync"] = True
-            else:
-                msg = unschedule_daily()
-                self.cfg["auto_sync"] = False
+            msg = schedule_daily(hhmm) if enabled else unschedule_daily()    # says if the time is bad
+            self.cfg.update(auto_sync=enabled, auto_task=task_mark() if enabled else {})
+            if valid_time(hhmm):
+                self.cfg["auto_time"] = hhmm
             self.save_settings()
             self.log(msg)
             messagebox.showinfo(APP_NAME, msg, parent=self.win)
