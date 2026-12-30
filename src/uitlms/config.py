@@ -18,8 +18,10 @@ DEFAULT_CONFIG = {
     "max_file_mb": 300,        # ask before downloading any file bigger than this
     "ask_zip_mb": 30,          # ask before downloading zip/rar/7z bigger than this
     "notify": True,            # Windows notification when new files appear
-    "auto_sync": False,
+    "auto_sync": False,        # daily check by Windows Task Scheduler, at auto_time
     "auto_time": "20:00",
+    "auto_task": {},           # what that task was made with (scheduler.task_mark)
+    "sync_on_open": True,      # check for new files when the window opens
     # Updates (exe only): check GitHub once a day; Later hides the banner until update_snooze.
     "check_updates": True,
     "update_checked": 0,

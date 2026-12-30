@@ -1,5 +1,6 @@
 """App-wide constants: name, version, colours, sites, file types."""
 
+import os
 import subprocess
 
 
@@ -12,7 +13,7 @@ UIT_TEAL_LIGHT = "#3fb3ba"    # teal for dark mode
 UIT_SILVER = "#e8e8e8"
 
 KEYRING_SERVICE = "uitlms-downloader"
-TASK_NAME = "UIT LMS Daily Sync"
+TASK_NAME = os.environ.get("UITLMS_TASK", "UIT LMS Daily Sync")   # another name only for testing
 STATE_DIR = ".uitlms"          # hidden state folder inside the download folder
 INDEX_FILES = {"index.html"}
 
