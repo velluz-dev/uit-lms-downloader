@@ -16,8 +16,11 @@ layers never depend on the window or the sync engine.
 flowchart TD
     main["main.py (launcher)"] --> cli
     cli --> gui_app["gui/app.py"]
+    cli --> autosync
     cli --> sync
     gui_app --> gui_dash["gui/dashboard.py"]
+    gui_app --> autosync
+    autosync --> sync
     gui_app --> sync
     gui_app --> pending
     gui_app --> scheduler
@@ -34,6 +37,12 @@ flowchart TD
     updater --> moodle
     sync --> index_page
     sync --> notifications
+    sync --> lock
+    gui_app --> lock
+    sync --> runs
+    autosync --> runs
+    index_page --> runs
+    gui_dash --> runs
     pending --> index_page
     moodle --> credentials
     sync --> db
@@ -43,6 +52,7 @@ flowchart TD
     credentials --> config
     index_page --> naming
     sync --> naming
+    lock --> constants
     config --> constants
     db --> constants
 ```
@@ -51,16 +61,18 @@ flowchart TD
 |---|---|---|
 | Entry | `main.py`, `cli.py`, `__main__.py` | Parse `--sync` / `--auto`, otherwise open the window |
 | Interface | `gui/app.py`, `gui/pages/`, `gui/login.py`, `gui/table.py`, `gui/widgets.py`, `gui/theme.py`, `gui/dashboard.py` | Tkinter window: `App` (state, threads, actions), one class per tab, hand-drawn components and data table, design tokens and DPI scaling, dashboard queries |
-| Application | `sync.py`, `reorganize.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, one-time move of old downloads into the new folders, approval queue, daily task, toasts, `index.html` |
+| Application | `sync.py`, `autosync.py`, `reorganize.py`, `pending.py`, `scheduler.py`, `notifications.py`, `index_page.py` | Sync engine, the patient daily check and when a check is due, one-time move of old downloads into the new folders, approval queue, the task in Windows Task Scheduler, toasts, `index.html` |
 | Sorting | `classify.py`, `reader.py`, `layout.py`, `semesters.py` | Pick a file's type offline (content, short names, keywords, section, majority); read the first pages of PDF / PowerPoint / Word; work out each course's semester from upload dates; build `UIT_lms|Archive/Semester N/CODE/Type/Topic/file` paths under the Windows length limit |
 | Integration | `moodle.py`, `credentials.py` | HTTPS calls to Moodle; tokens in the OS keychain; DPAPI-encrypted password |
-| Storage | `db.py`, `config.py` | SQLite state per download folder; settings in `%APPDATA%\uitlms\config.json` |
+| Storage | `db.py`, `runs.py`, `lock.py`, `config.py` | SQLite state per download folder; how each check went; one sync or move at a time per folder; settings in `%APPDATA%\uitlms\config.json` |
 | Foundation | `constants.py`, `paths.py`, `naming.py` | Names, sites, file types; bundled asset paths; folder naming and categories |
 
 ## How a sync runs
 
 `Syncer.run()` in `sync.py` does the same thing whether the window, `--sync` or the
-daily `--auto` task started it:
+daily `--auto` task started it. It holds the folder's lock (`lock.py`) from start to end. If
+something else holds it, a sync the student started waits for its turn; one the app started by
+itself steps aside.
 
 1. **Index local files.** Hash what's already in the download folder, so files the
    user downloaded by hand are recognised as duplicates.
@@ -97,14 +109,53 @@ daily `--auto` task started it:
 The window runs syncs on a worker thread and passes progress and log lines back to
 the Tk main loop through a `queue.Queue`.
 
+### When a site can't be read
+
+`moodle.py` raises `SiteUnreachable` when a site can't be used right now: no connection, a
+timeout, a certificate that doesn't fit, a server error, maintenance, or an answer that isn't
+JSON (such as a Wi-Fi login page). After any other failure the sync asks the site one more
+question. If it still answers, only that course or file is skipped; if not, the sync stops there
+and keeps what it has.
+
+A check is **good** when the main site was read to the end: UIT LMS, or LMS Archive for a student
+who only uses that one. `runs.py` stores that as `ok`, with a list of `[site, kind, text]`
+problems. The kinds are `offline`, `login` (the student has to log in again) and `error`. Home's
+yellow bar shows the newest check that wasn't good, and "Last sync" the newest one that was.
+
+## How the daily check waits
+
+A laptop that has just woken up is often offline for a minute. So `autosync.run_daily()`
+(`--auto`) doesn't give up:
+
+1. Nothing to do if a check has finished since the time it was due. One that failed as `offline`
+   doesn't count.
+2. Ask whether the main site answers (`moodle.reachable()`, one small request). If it doesn't,
+   record the failure once and wait: every 15 seconds for 3 minutes, then 1, 2 and 5 minutes, then
+   every 10. After the laptop has slept, the short waits start again.
+3. When it answers, sync once. If the connection is lost halfway, go back to waiting.
+4. Stop after 22 hours of waiting, or when the student turns the daily sync off.
+
+`scheduler.py` makes the task from XML, because `schtasks /SC DAILY` can't set what a laptop needs.
+The task may start and stay running on battery, starts late when the time was missed, and starts
+again every 4 hours for the rest of the day, in case the laptop was restarted while a check was
+waiting. A check that's already done ends at once. The exe makes the task again when it opens if
+an older version made it, or if the exe it points to is gone (setting `auto_task`).
+
+The window looks for new files when it opens (`App.open_check`) if the last check is over an hour
+old or was `offline`, and while the LMS is away it tries again with the same waits. It never does
+the very first sync by itself. Every 30 seconds it also looks whether the daily check has finished,
+and then refreshes Home and the Queue.
+
 ## Data the app keeps
 
 | Where | What |
 |---|---|
 | Windows Credential Manager (`uitlms-downloader`) | Moodle token per site |
 | `%LOCALAPPDATA%\uitlms\password-<site>.dpapi` | Optional remembered password, DPAPI-encrypted for this Windows user |
-| `%APPDATA%\uitlms\config.json` | Settings: folder, semesters, size limits, categories, folder layout version |
-| `<download folder>\.uitlms\state.db` | Tables `files`, `local_hashes`, `assignments`, `tests`, `links`, `asks`, `runs`, `courses` (LMS names and start date per course), `sorting` (each file's type, why, and whether the app was sure), `course_terms` (each course's semester, and whether the app or the user set it), `course_dirs` (layout 2 course folders) |
+| `%APPDATA%\uitlms\config.json` | Settings: folder, semesters, size limits, categories, folder layout version, what the daily task was made with |
+| `%APPDATA%\uitlms\auto-sync.log` | What the daily check did |
+| `<download folder>\.uitlms\state.db` | Tables `files`, `local_hashes`, `assignments`, `tests`, `links`, `asks`, `runs` (each check: what it found, whether it was good, and problems), `courses` (LMS names and start date per course), `sorting` (each file's type, why, and whether the app was sure), `course_terms` (each course's semester, and whether the app or the user set it), `course_dirs` (layout 2 course folders) |
+| `<download folder>\.uitlms\sync.lock` | Locked while something syncs or moves files; Windows frees it if the app crashes |
 | `<download folder>\.uitlms\reorganize-log.txt` | Every file the one-time reorganize moved |
 | `<download folder>\index.html` | Generated overview page |
 
@@ -113,7 +164,8 @@ the Tk main loop through a `queue.Queue`.
 - Only HTTPS URLs are accepted (`moodle._check_https`); certificates are verified
   against the Windows certificate store through `truststore`.
 - The password is sent only to `/login/token.php` and is never logged or written in
-  plain text. Tokens are stripped from any URL that gets saved or shown (`clean_url`).
+  plain text. Tokens are stripped from any URL that gets saved or shown (`clean_url`), and
+  network errors never repeat the address they were for.
 - Executable and script file types (`EXEC_EXTS`) are never downloaded without the
   user's OK.
 - `subprocess` calls use argument lists, never `shell=True`.
@@ -131,6 +183,15 @@ source checkout and inside the one-file `.exe`. The daily scheduled task runs th
 text, the index page, the approval queue round trip, and a check that the assets are
 where the app expects them. `tests/gui/` builds the real window against a temporary
 folder: every tab, theme switching during a sync, the queue choices, course filters, the
-login form, and a check that no button is cut off at 100% and 200% scaling. Live Moodle
-calls aren't covered.
-To test against a fake server, set `UITLMS_URL_LMS` / `UITLMS_URL_ARCHIVE`.
+login form, and a check that no button is cut off at 100% and 200% scaling.
+
+Syncs, the daily check and the window's own checks run against a small fake Moodle on 127.0.0.1
+(`tests/fake_lms.py`). It can hang up, answer 503, show a maintenance or Wi-Fi login page, expire
+the login or fail on one course or file. Nothing in the tests contacts the real sites.
+
+To try the app by hand without the real LMS, run `python tests/fake_lms.py 8123` and start the app
+with these variables set:
+
+- `UITLMS_URL_LMS` and `UITLMS_URL_ARCHIVE`: `http://127.0.0.1:8123`
+- `UITLMS_HOME` and `UITLMS_SECRET_DIR`: an empty folder, for settings and logins
+- `UITLMS_TASK`: another name for the daily task, so your real one isn't touched

@@ -50,6 +50,7 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
 - **First start:** a login window opens. Enter your LMS username (the same one you use on lms.uit.edu.mm, e.g. `b12-yourname`) and password, keep **Remember password** ticked, and click **Log in**. To get old semesters, use **Accounts ▾ → LMS Archive: log in**.
 - **Home:**
   - **Sync now** downloads everything new. The line next to it shows the file being downloaded.
+  - A **yellow bar** appears when the last check didn't work, and says why (see [Daily sync](#daily-sync)).
   - **Open in browser** opens the full index page, and **Open folder** opens your download folder.
   - Cards show how many **Lectures / Tutorials / Assignments / Tests** were uploaded in the **last 7 days**. Click a card to filter.
   - **Recent uploads**: double-click a file to open it. **View all uploads** opens the full list.
@@ -61,12 +62,42 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
 - **Settings:**
   - Accounts
   - Download folder (default `Documents\UIT-LMS`)
-  - Automatic daily sync. This creates a Windows Task Scheduler task. If you move the .exe, click **Save schedule** again.
+  - Automatic sync: once a day, and when you open the app (see [Daily sync](#daily-sync))
   - Notifications, with **Send test notification**
   - Size limits for asking
   - Appearance
   - Semesters: the semester you're in now, and the semesters the app found (which courses, roughly when)
   - About
+
+## Daily sync
+
+Under **Settings → Automatic sync**, tick **Sync every day at**, type a time such as `20:00` and
+click **Save schedule**. Windows then starts a check every day, even when the app is closed:
+
+- **No internet yet?** It waits and keeps trying until the LMS answers, then syncs once. While it
+  waits, it only asks whether the site is there.
+- **On battery?** It runs anyway, and unplugging the charger doesn't stop it.
+- **Laptop asleep or off at that time?** Windows starts the check after you turn it on again,
+  about 10 minutes later.
+
+Opening the app also looks for new files if the last check is more than an hour old. To turn that
+off, untick **Check for new files when I open the app**. Your very first sync is always yours to
+start.
+
+When a check doesn't work, **Home** shows a yellow bar:
+
+| It says | What to do |
+|---|---|
+| Couldn't reach UIT LMS | Nothing: the app keeps trying while it's open. **Try again** checks right away |
+| UIT LMS needs you to log in again | Click **Log in**. New files aren't downloading until you do |
+| The last check stopped with an error | Click **Try again**. **Show activity log** says more |
+
+**Last sync** always means the last check that worked.
+
+Two syncs never run at the same time. If you click **Sync now** while the daily one is working,
+yours starts right after it.
+
+If you move or rename the .exe, open it once from its new place, so the daily sync finds it.
 
 ## How your password is protected
 
@@ -79,7 +110,7 @@ The app uses the **UIT logo colours** (teal on calm slate and white), stays shar
   - If the LMS rejects it (for example after you change your password), the app **deletes it immediately** and asks you to log in again, so it never retries a wrong password and risks locking your account.
   - Like browser-saved passwords, DPAPI doesn't protect against malware running as your own Windows user. For maximum safety, untick *Remember password*; you'll then have to type it again whenever the token expires.
 - **Log out of this site** deletes both the token and the remembered password.
-- The app never contacts anything except the two UIT LMS sites. Download links never include the token when they're saved or displayed.
+- The app talks only to the two UIT LMS sites, and to GitHub to look for a newer version (you can turn that off). Download links never include the token when they're saved or displayed.
 
 ## How overlaps are handled
 
@@ -104,7 +135,7 @@ These are **never** downloaded automatically:
 | zip / rar / 7z bigger than **30 MB** (e.g. tutorial starter code, lecture-video zips) | Big downloads |
 | Any file bigger than **300 MB** | Big downloads |
 
-After a sync, the app switches to the **Queue** tab. It shows each file's **source** (course › week › LMS activity), upload time, size and why it's asking. For each file, pick:
+After a sync you started, the app switches to the **Queue** tab. It shows each file's **source** (course › week › LMS activity), upload time, size and why it's asking. For each file, pick:
 
 - **Download**: get it on this PC.
 - **Skip**: don't download it. You can change this in the Queue later.
@@ -223,9 +254,10 @@ your N files into UIT_lms / Archive > Semester > course folders?"* Click **Reorg
 ## Files the app creates
 
 - `%APPDATA%\uitlms\config.json`: settings (no password, no token)
-- `%APPDATA%\uitlms\auto-sync.log`: what the daily task did
+- `%APPDATA%\uitlms\auto-sync.log`: what the daily sync did
 - `UIT-LMS\.uitlms\state.db`: hidden database of what's been downloaded (deleting it makes the next sync re-check everything)
 - `UIT-LMS\.uitlms\sync-log.txt`: history of every sync
+- `UIT-LMS\.uitlms\sync.lock`: an empty file that keeps two syncs from running at the same time
 - `UIT-LMS\.uitlms\reorganize-log.txt`: every file moved to the new folders
 
 ## Command line (optional)
@@ -233,6 +265,7 @@ your N files into UIT_lms / Archive > Semester > course folders?"* Click **Reorg
 ```
 python main.py             # open the window
 python main.py --sync      # sync in the console using the saved login
+python main.py --auto      # what the daily sync runs: waits for the LMS, then syncs once
 ```
 
 ## For developers
